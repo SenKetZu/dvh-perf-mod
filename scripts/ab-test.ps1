@@ -1,4 +1,4 @@
-# A/B optimisation harness for DBHOptimizer.
+﻿# A/B optimisation harness for DBHOptimizer.
 # For each candidate CVar test: sample baseline, apply the change, sample again, restore the
 # original value, and print a table of results (avg ms, fps, p50/p99, hitches).
 #
@@ -93,7 +93,6 @@ $TestCases = @(
     @{ name = 'foliage-low';   cvars = @{ 'foliage.DensityScale' = '0.1'; 'foliage.LODDistanceScale' = '0.5' }; group = 'render' },
     @{ name = 'detail-0';      cvars = @{ 'r.DetailMode' = '0' }; group = 'render' },
     @{ name = 'view-0.5';      cvars = @{ 'r.ViewDistanceScale' = '0.5' }; group = 'render' },
-    @{ name = 'physics-light'; cvars = @{ 'p.Chaos.Solver.Iterations.Position' = '2'; 'p.Chaos.Solver.Iterations.Velocity' = '1'; 'p.Chaos.Solver.Collision.PositionFrictionIterations' = '0'; 'p.Chaos.Solver.Collision.VelocityFrictionIterations' = '0'; 'p.MaxPhysicsDeltaTime' = '0.05' }; group = 'physics' },
     @{ name = 'pcg-fast';      cvars = @{ 'pcg.GraphMultithreading' = '1'; 'pcg.MaxConcurrentTasks' = '8'; 'pcg.AsyncOverrideChunkSize' = '8192' }; group = 'pcg' }
 )
 

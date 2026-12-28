@@ -156,19 +156,12 @@ M.presets = {
             "r.LightMaxDrawDistanceScale 0.5",
         },
     },
-    ["physics-light"] = {
-        desc = "Chaos solver: fewer iterations, deferred narrow phase, larger max delta",
-        cmds = {
-            "p.Chaos.Solver.Iterations.Position 2",
-            "p.Chaos.Solver.Iterations.Velocity 1",
-            "p.Chaos.Solver.Collision.PositionFrictionIterations 0",
-            "p.Chaos.Solver.Collision.VelocityFrictionIterations 0",
-            "p.Chaos.Solver.Collision.DeferNarrowPhase 1",
-            "p.MaxPhysicsDeltaTime 0.05",
-            "p.IterationsPerTimeSlice 4",
-            "p.AsyncCharacterMovement 1",
-        },
-    },
+    -- REMOVED (2026-12-28): "physics-light" preset. Setting Chaos solver iteration / friction
+    -- iteration CVars at runtime, and toggling p.Chaos.Simulation.Enable off/on, left the
+    -- Chaos solver in an inconsistent state: loose objects slid with no friction/drag and the
+    -- host dropped to 15-23 fps (game thread 55%, GPU 26% -> catastrophic waiting).
+    -- Physics CVars are therefore no longer touched by presets/tests. Only a game restart
+    -- recovered the world.
     ["pcg-fast"] = {
         desc = "PCG world generation: multithreading on, more tasks, larger chunk, memory budget, reuse",
         cmds = {
@@ -256,7 +249,7 @@ M.presets = {
 M.order = {
     "popin-tuned", "server-tuned", "fps-144",
     "render-min", "post-off", "aa-off", "shadow-min", "grass-off", "foliage-min",
-    "detail-0", "resolution", "res-50", "physics-light", "pcg-fast",
+    "detail-0", "resolution", "res-50", "pcg-fast",
     "shadows-med", "shadows-low", "shadows-off", "shadows-csm",
     "view-far", "view-near", "stream-smooth", "baseline",
 }
