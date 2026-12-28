@@ -115,7 +115,6 @@ command("dbh.help", function(FullCommand, Parameters, OutputDevice)
         "  dbh.eval <lua>           - run a Lua snippet in the mod's environment",
         "  dbh.net                  - net role probes (client vs listen-server host)",
         "  dbh.session [status|apply] - client/server session tuning state (host tick rate, GC, cosmetic ticks)",
-        "  dbh.reptrim              - host only: trim NetUpdateFrequency/alwaysRelevant of worldgen props",
         "  dbh.deepstats            - counts: simulated bodies, PCG, lights, decals, instanced meshes",
         "  dbh.cvar <name>          - read one CVar value",
         "  bridge: write a command into logs/console_cmd.txt -> output in logs/console_result.txt",
@@ -179,15 +178,6 @@ command("dbh.session", function(FullCommand, Parameters, OutputDevice)
         log.toConsole("session: " .. session.applyNow(), OutputDevice)
     else
         log.toConsole("session: " .. session.statusLine(), OutputDevice)
-    end
-end)
-
-command("dbh.reptrim", function(FullCommand, Parameters, OutputDevice)
-    local ok, msg = pcall(session.trimReplication)
-    if ok then
-        log.toConsole(msg, OutputDevice)
-    else
-        log.toConsole("reptrim error: " .. tostring(msg), OutputDevice)
     end
 end)
 

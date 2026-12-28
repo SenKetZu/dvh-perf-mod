@@ -9,7 +9,7 @@
 # is not needed. Results are also written to logs\ab_<timestamp>.txt.
 param(
     [int]$Seconds = 12,
-    [string]$Tests = 'all',
+    [string]$Group = 'all',
     [switch]$KeepBaseline
 )
 . "$PSScriptRoot\common.ps1"
@@ -78,7 +78,7 @@ function Invoke-Perf {
     return $res
 }
 
-$tests = @(
+$TestCases = @(
     @{ name = 'aa-off';        cvars = @{ 'r.AntiAliasingMethod' = '0'; 'r.PostProcessAAQuality' = '0' }; group = 'render' },
     @{ name = 'res-67';        cvars = @{ 'r.ScreenPercentage' = '67' }; group = 'render' },
     @{ name = 'res-50';        cvars = @{ 'r.ScreenPercentage' = '50' }; group = 'render' },
@@ -97,7 +97,7 @@ $tests = @(
     @{ name = 'pcg-fast';      cvars = @{ 'pcg.GraphMultithreading' = '1'; 'pcg.MaxConcurrentTasks' = '8'; 'pcg.AsyncOverrideChunkSize' = '8192' }; group = 'pcg' }
 )
 
-if ($Tests -ne 'all') { $tests = $tests | Where-Object { $_.group -eq $Tests } }
+if ($Group -ne 'all') { $TestCases = @($TestCases | Where-Object { $_.group -eq $Group }) }
 
 $proc = Get-GameProcess
 if (-not $proc) { throw 'Drive Beyond Horizons is not running.' }
@@ -108,54 +108,65 @@ $lines = New-Object System.Collections.Generic.List[string]
 
 function Add-Line([string]$s) { $lines.Add($s); Write-Host $s }
 
-Add-Line "== DBH A/B test $stamp (sample ${Seconds}s each) =="
+Add-Line "== DBH A/B test $stamp (sample ${Seconds}s each, baseline interleaved B1/T/B2) =="
 
-# --- baseline ---------------------------------------------------------------
-$base = Invoke-Perf -Label 'ab-baseline'
-Add-Line ("baseline: fps={0:N1} avg={1:N2}ms p95={2:N1} p99={3:N1} hitch>50={4}" -f $base.fps, $base.avgMs, $base.p95, $base.p99, $base.hitch50)
+# --- interleaved baseline ----------------------------------------------------
+# The host drifts a lot over time (world streaming / player activity), so a single baseline
+# at the start produced false results in the first run. Now every test is bracketed by a
+# baseline sample:   delta = test - (B1 + B2) / 2   and B2 is reused as the next B1.
+$b1 = Invoke-Perf -Label 'ab-base0'
+Add-Line ("base0     : fps={0:N1} avg={1:N2}ms p99={2:N1} hitch>50={3}" -f $b1.fps, $b1.avgMs, $b1.p99, $b1.hitch50)
 Add-Line ""
 
 $results = @()
+$baselineStart = $b1
 
-foreach ($t in $tests) {
+foreach ($tc in $TestCases) {
     $old = @{}
-    foreach ($k in $t.cvars.Keys) {
+    foreach ($k in $tc.cvars.Keys) {
         $old[$k] = Get-Cvar -Name $k
     }
 
     $applied = @()
-    foreach ($k in $t.cvars.Keys) {
-        Send-Bridge -Cmd ("dbh.cmd {0} {1}" -f $k, $t.cvars[$k]) -WaitMs 300 -TimeoutSec 12 | Out-Null
+    foreach ($k in $tc.cvars.Keys) {
+        Send-Bridge -Cmd ("dbh.cmd {0} {1}" -f $k, $tc.cvars[$k]) -WaitMs 300 -TimeoutSec 12 | Out-Null
         $applied += $k
     }
-    Start-Sleep -Milliseconds 800
+    Start-Sleep -Milliseconds 700
 
-    $r = Invoke-Perf -Label ("ab-" + $t.name)
+    $r = Invoke-Perf -Label ("ab-" + $tc.name)
 
     # restore original values
-    foreach ($k in $t.cvars.Keys) {
+    foreach ($k in $tc.cvars.Keys) {
         $oldVal = $old[$k]
         if (-not [string]::IsNullOrWhiteSpace($oldVal)) {
             Send-Bridge -Cmd ("dbh.cmd {0} {1}" -f $k, $oldVal) -WaitMs 250 -TimeoutSec 12 | Out-Null
         }
     }
-    Start-Sleep -Milliseconds 600
+    Start-Sleep -Milliseconds 400
 
-    $deltaMs = $r.avgMs - $base.avgMs
-    $deltaFps = $r.fps - $base.fps
+    $b2 = Invoke-Perf -Label ("ab-base-" + $tc.name)
+    $baseAvgMs = ($b1.avgMs + $b2.avgMs) / 2.0
+    $baseFps = ($b1.fps + $b2.fps) / 2.0
+
+    $deltaMs = $r.avgMs - $baseAvgMs
+    $deltaFps = $r.fps - $baseFps
     $results += [pscustomobject]@{
-        name = $t.name; fps = $r.fps; avgMs = $r.avgMs; p99 = $r.p99; hitch50 = $r.hitch50
+        name = $tc.name; fps = $r.fps; avgMs = $r.avgMs; p99 = $r.p99; hitch50 = $r.hitch50
         deltaMs = [math]::Round($deltaMs, 2); deltaFps = [math]::Round($deltaFps, 1)
+        baseFps = [math]::Round($baseFps, 1)
         old = ($old.Keys | ForEach-Object { "$_=$($old[$_])" }) -join ' '
     }
-    Add-Line ("{0,-14} fps={1,5:N1} avg={2,5:N2}ms p99={3,4:N1} hitch>50={4,4}  d={5,6:N2}ms dFps={6,5:N1}  [{7}]" -f `
-        $t.name, $r.fps, $r.avgMs, $r.p99, $r.hitch50, $deltaMs, $deltaFps, ($old.Keys | ForEach-Object { "$_=$($old[$_])" }) -join ' ')
+    Add-Line ("{0,-14} fps={1,5:N1} (base {2,5:N1}) avg={3,5:N2}ms p99={4,4:N1} d={5,6:N2}ms dFps={6,5:N1}  [{7}]" -f `
+        $tc.name, $r.fps, $baseFps, $r.avgMs, $r.p99, $deltaMs, $deltaFps, (($old.Keys | ForEach-Object { "$_=$($old[$_])" }) -join ' '))
+
+    $b1 = $b2
 }
 
 Add-Line ""
 Add-Line "--- sorted by ms saved (biggest first) ---"
 $results | Sort-Object -Property deltaMs | ForEach-Object {
-    Add-Line ("{0,-14} {1,6:N2} ms saved  ({2,5:N1} fps, {3,5:N1} vs {4,5:N1})" -f $_.name, (-$_.deltaMs), $_.fps, $_.fps, $base.fps)
+    Add-Line ("{0,-14} {1,6:N2} ms saved  ({2,5:N1} fps vs base {3,5:N1})" -f $_.name, (-$_.deltaMs), $_.fps, $_.baseFps)
 }
 
 # restore baseline presets unless asked not to
