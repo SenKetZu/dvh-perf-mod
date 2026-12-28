@@ -173,3 +173,32 @@ distance.
    always-relevant decorative replication (fences / hay / PRRoad / barrels).
 4. If the 1.6 s freeze persists, capture a trace (`-trace=cpu,gpu,frame,loadtime`) — needs a
    restart with launch args.
+
+## Deep A/B on the host (interleaved baseline, 2026-12-28 19:13-19:25)
+
+Host was the listen server with 1 client connected (`clients=1`), actors 583, UObject 441,630.
+Per-thread CPU: game thread 85% (TID 22488 = GetCurrentThreadId), render thread 74%, GPU 53% / 109 W.
+=> the host is **CPU / game-thread bound**, not GPU / fill-rate bound.
+
+Interleaved-baseline results (delta = test - avg(B1,B2); noise ~ +-1 ms):
+- `res-50` (half render resolution): **+0.33 ms only**  -> not fill-rate bound.
+- `res-67`: +0.23 ms; `aa-off`: +0.93 ms; `grass-off` +1.3; `detail-0` +1.2;
+  `foliage-low` +1.0; `view-0.5` +1.9 (but base itself was 40 fps then -> drift);
+  `shadow-512/1casc`, `ao-off`, `df-off`: ~0 (noise); `ssr-off` -1.8, `bloom-mb` -2.5,
+  `cloud-fog` -3.4 (negative = run-to-run drift, not real cost).
+  => **render CVars give essentially nothing on the host** (they would help a GPU-bound client).
+- `physics-light` CVars: no effect. `p.Chaos.Simulation.Enable 0`: 44.7 -> **50.1 fps** (+5.4 fps,
+  ~2.4 ms) -> Chaos physics costs ~2.4 ms/frame on the host.
+- All 769 actor ticks disabled (except pawn/PC): 40.7 fps vs 46.4 fps restored -> **no gain**
+  (actor ticks are not the bottleneck).
+- `pcg-fast` CVars: no effect.
+- Lowering streaming budgets (AsyncLoading / LevelStreamingActors / Unregister 4/4/2 -> 0.5/0.5/0.25):
+  no gain.
+- Replication trim (NetUpdateFrequency 100->1/2, bAlwaysRelevant false for PRRoad, SLLandscapePCG,
+  fences, cows...): +1.9 fps (~2.4 ms) on host **but BROKE the clients: they stopped seeing the
+  road** (PRRoad/PRRoadState state is replicated and needs its update rate/relevancy).
+  -> REVERTED and the command was removed from the mod (never trim worldgen replication).
+
+Host FPS also drifts a lot over time in a live session (50 -> 35 -> 45 fps within minutes depending
+on location/streaming/player activity), so any CVar A/B on the host must use an interleaved
+baseline (`scripts/ab-test.ps1` now does B1 -> test -> B2 and reuses B2 as the next B1).
