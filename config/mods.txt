@@ -1,5 +1,5 @@
 DBHOptimizer : 1
-DBHNative : 0
+DBHNative : 1
 CheatManagerEnablerMod : 1
 ConsoleCommandsMod : 1
 ConsoleEnablerMod : 1
