@@ -1,0 +1,1 @@
+This mod is enabled through Mods/mods.txt (DBHOptimizer : 1). This file also marks it as enabled for UE4SS.

@@ -1,0 +1,12 @@
+# Downloaded RE-UE4SS binaries / extracted archive (re-fetch with scripts\fetch-ue4ss.ps1)
+vendor/
+
+# Runtime output written by DBHOptimizer (perf CSVs, boot reports, logs)
+logs/
+
+# Captures (Unreal Insights .utrace, UE4SS object dumps, CSV dumps)
+captures/
+
+# Local editor/tool state
+.codebase-memory/
+*.tmp
