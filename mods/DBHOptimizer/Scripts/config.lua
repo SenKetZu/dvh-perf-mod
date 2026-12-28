@@ -26,10 +26,32 @@ M.AUTO_APPLY_PRESETS  = { "popin-tuned", "server-tuned", "fps-144" }
 M.AUTO_APPLY_POLL_MS  = 1000
 
 -- On-screen game-FPS overlay (KismetSystemLibrary.PrintString). Toggle with "dbh.fps".
--- The UE4SS debug window's own FPS counter measures its ImGui thread, not the game.
-M.FPS_OVERLAY_DEFAULT_ON = true
+-- NOTE: PrintString is a no-op in UE5 Shipping builds (compiled out), so the overlay text
+-- never appears in this game. Kept off by default; the perf sampler (dbh.perf) is the
+-- reliable measurement path. The UE4SS debug window's own FPS counter measures its ImGui
+-- thread, not the game.
+M.FPS_OVERLAY_DEFAULT_ON = false
 M.FPS_OVERLAY_UPDATE_MS  = 500
 M.FPS_OVERLAY_COLOR      = { R = 1.0, G = 0.9, B = 0.2, A = 1.0 }
+
+-- Client/server session tuning (applied automatically once a NetDriver exists or when the
+-- world reports a networked session).
+M.SESSION_POLL_MS        = 2000
+M.SESSION_GC_INTERVAL    = 45          -- gc.TimeBetweenPurgingPendingKillObjects (game default: 15)
+M.SESSION_HOST_TICK_RATE = 30          -- NetServerMaxTickRate cap on a listen server
+
+-- Client-side cosmetic tick throttling: classes that tick every frame but only do local
+-- visual work (found by dbh.audit: 9+9+8+8+6+5 every-frame instances in the garage).
+M.COSMETIC_TICK_CLASSES = {
+    "BP_DoorLocker_C",
+    "BP_InflatablePoupee_C",
+    "BP_GTR_Rim_C",
+    "PaintBomb_C",
+    "BP_Door_Ben_C",
+    "LootV2_StickerMaster_C",
+}
+M.COSMETIC_THROTTLE_INTERVAL = 0.25    -- seconds (4 Hz instead of every frame)
+M.COSMETIC_THROTTLE_RADIUS   = 6000    -- cm (60 m)
 
 -- Dev command bridge: drop a command line into CMD_FILE and the mod executes it
 -- (dbh.* handlers or any engine console command), appending the console output to

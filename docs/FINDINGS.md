@@ -70,9 +70,40 @@ async/level-streaming work → late spawns and late materialisation.
 - The mod also auto-applies `popin-tuned, server-tuned, fps-144` on launch once a PlayerController
   exists, so it survives config rewrites by the game.
 
+## Client-server measurements and session tuning (2026-12-28, later)
+
+- Client connected to friend's host (`HasAuthority=false`, `LocalRole=2`):
+  **20.6 fps avg / 48.6 ms / worst 56 ms** (`dbh.status` overlay loop) — vs 120 fps in menus.
+  This is the worst case and the target of `session.lua`.
+- NetDriver class defaults (CDO, read live): `NetServerMaxTickRate=0`, `MaxNetTickRate=0`,
+  `MaxInternetClientRate=10000`, `MaxClientRate=15000`, `bClampListenServerTickRate=false`;
+  `Actor.NetUpdateFrequency=100`, `MinNetUpdateFrequency=2`, `NetCullDistanceSquared=225000000`
+  (15000 cm = 150 m), `NetPriority=1.0`, `PlayerController.NetUpdateFrequency=100`, priority 3.
+  `net.DormancyEnable=1` (already on). `net.UseAdaptiveNetUpdateFrequency=0` originally → now 1.
+  `net.MaxNetUpdateFrequency` / `NetServerMaxTickRate` / `net.MaxTickRate` do NOT exist as CVars
+  in this build (only config/UPROPERTY), so they can only be changed on the live NetDriver object.
+- Game ships `gc.TimeBetweenPurgingPendingKillObjects=15` (engine default 60) → aggressive GC,
+  likely source of periodic hitches.
+- `session.lua` (new):
+  - Host: sets `NetServerMaxTickRate=30` (if 0/>30) and `bClampListenServerTickRate=true` on the
+    live NetDriver, logs before/after. `net.UseAdaptiveNetUpdateFrequency=1` already auto-applied.
+  - Both: `gc.TimeBetweenPurgingPendingKillObjects=45`.
+  - Client: throttles `PrimaryActorTick.TickInterval` to 0.25 s for cosmetic every-frame classes
+    (BP_DoorLocker_C, BP_InflatablePoupee_C, BP_GTR_Rim_C, PaintBomb_C, BP_Door_Ben_C,
+    LootV2_StickerMaster_C) farther than 60 m from the local pawn. Local/visual only.
+  - Commands: `dbh.session [status|apply]`.
+
+## Overlay attempt (failed, removed)
+- `KismetSystemLibrary.PrintString` is compiled out in UE5 Shipping → no on-screen text.
+- `AHUD:ReceiveDrawHUD` hook registered but never fires: the game's HUD is base
+  `/Script/Engine.HUD` and its `Canvas` is never valid (UMG game), so `DrawText` is unusable.
+- Native D3D11 Present-hook + ImGui DLL crashed the game with `EXCEPTION_STACK_OVERFLOW`
+  (recursive Present hook after patching the swapchain vtable). Native project and injector were
+  deleted; the Lua overlay is off by default. Measurement uses `dbh.perf` (CSV + p50/p95/p99).
+
 ## Next (needs an in-game session)
 1. Join/host and drive 60–90 s with `dbh.perf 60 in-session` → compare p99/hitches/1.6 s freeze.
 2. If the 1.6 s freeze persists, capture a trace (`-trace=cpu,gpu,frame,loadtime`) — needs a
    restart with launch args.
-3. Server side: once a NetDriver exists, read `NetServerMaxTickRate` etc. and consider lowering;
-   measure host CPU with a connected client.
+3. Host side: verify `dbh.session` log line "session host tune: after" shows tick rate 30 +
+   clamp true, and measure host CPU with a connected client.

@@ -8,6 +8,7 @@ local perf    = require("perf")
 local audit   = require("audit")
 local presets = require("presets")
 local overlay = require("overlay")
+local session = require("session")
 
 local appliedCmds = {}
 local handlers = {}
@@ -113,6 +114,7 @@ command("dbh.help", function(FullCommand, Parameters, OutputDevice)
         "  dbh.objects [topN]       - full UObject class histogram -> logs/objects_*.txt",
         "  dbh.eval <lua>           - run a Lua snippet in the mod's environment",
         "  dbh.net                  - net role probes (client vs listen-server host)",
+        "  dbh.session [status|apply] - client/server session tuning state (host tick rate, GC, cosmetic ticks)",
         "  bridge: write a command into logs/console_cmd.txt -> output in logs/console_result.txt",
     }
     for _, line in ipairs(help) do
@@ -154,6 +156,7 @@ command("dbh.status", function(FullCommand, Parameters, OutputDevice)
 
     log.toConsole("perf : " .. perf.statusLine(), OutputDevice)
     log.toConsole("fps  : " .. overlay.statusLine(), OutputDevice)
+    log.toConsole("sess : " .. session.statusLine(), OutputDevice)
     log.toConsole(string.format("console cmds applied by mod: %d | log: %s", #appliedCmds, log.logPath()), OutputDevice)
     local fileOk, fileErr = log.fileStatus()
     if not fileOk then
@@ -165,6 +168,15 @@ command("dbh.net", function(FullCommand, Parameters, OutputDevice)
     local pc = engine.getPlayerController()
     local world = engine.getWorld()
     log.toConsole("net: " .. table.concat(engine.probeNet(pc, world), " | "), OutputDevice)
+end)
+
+command("dbh.session", function(FullCommand, Parameters, OutputDevice)
+    local arg = Parameters[1]
+    if arg == "apply" then
+        log.toConsole("session: " .. session.applyNow(), OutputDevice)
+    else
+        log.toConsole("session: " .. session.statusLine(), OutputDevice)
+    end
 end)
 
 command("dbh.fps", function(FullCommand, Parameters, OutputDevice)
@@ -452,6 +464,7 @@ end
 bootReport()
 startCmdBridge()
 startAutoApply()
+session.start()
 if config.FPS_OVERLAY_DEFAULT_ON then
     overlay.start()
 end
