@@ -101,9 +101,11 @@ command("dbh.help", function(FullCommand, Parameters, OutputDevice)
     local help = {
         "DBHOptimizer " .. config.VERSION .. " commands:",
         "  dbh.status               - engine/mod/console/net-role state",
-        "  dbh.probe                - test the console-command path (read-only CVar query)",
+        "  dbh.probe                - read-back of key CVar values (read-only)",
+        "  dbh.cvars                - print a table of optimisation-relevant CVars",
         "  dbh.perf [secs] [label]  - sample frame times (default 20s); 'dbh.perf stop' ends early",
-        "  dbh.preset [name|list]   - apply a CVar preset (gpu-light, gpu-medium, gpu-heavy, view-far, stream-smooth, baseline)",
+        "  dbh.preset [name|list]   - apply a CVar preset (popin-tuned, server-tuned, fps-144, shadows-*, view-*, resolution, stream-smooth, baseline)",
+        "  dbh.apply [preset]       - apply the auto-apply tuned set (or a named preset)",
         "  dbh.cmd <console cmd>    - run any console command through the mod (logged)",
         "  dbh.audit                - world / actor / tick / component audit -> logs/audit_*.txt",
         "  dbh.objects [topN]       - full UObject class histogram -> logs/objects_*.txt",
@@ -163,13 +165,58 @@ command("dbh.net", function(FullCommand, Parameters, OutputDevice)
 end)
 
 command("dbh.probe", function(FullCommand, Parameters, OutputDevice)
-    -- Read-only CVar query; verifies that the mod can drive the engine console.
-    local ok, err = engine.execConsole("r.Shadow.Virtual.Enable")
-    if ok then
-        log.toConsole("probe ok - console command executed (see console output above for the CVar value)", OutputDevice)
-    else
-        log.toConsole("probe FAILED: " .. tostring(err), OutputDevice)
+    -- Read-only check: reads CVars through KismetSystemLibrary (no game state change).
+    local shadowRes = engine.getCVarInt("r.Shadow.MaxCSMResolution")
+    local vsm = engine.getCVarInt("r.Shadow.Virtual.Enable")
+    local vds = engine.getCVarFloat("r.ViewDistanceScale")
+    log.toConsole(string.format("probe: r.Shadow.MaxCSMResolution=%s r.Shadow.Virtual.Enable=%s r.ViewDistanceScale=%s",
+        tostring(shadowRes), tostring(vsm), tostring(vds)), OutputDevice)
+end)
+
+-- CVars worth watching in A/B tests (read-back after each preset).
+local CVARS_INT = {
+    "t.MaxFPS",
+    "r.Shadow.MaxCSMResolution",
+    "r.Shadow.MaxResolution",
+    "r.Shadow.Virtual.Enable",
+    "r.Shadow.CSM.MaxCascades",
+    "r.DynamicGlobalIlluminationMethod",
+    "r.ReflectionMethod",
+    "r.DetailMode",
+    "r.ScreenPercentage",
+    "gc.TimeBetweenPurgingPendingKillObjects",
+    "r.Streaming.PoolSize",
+    "r.Streaming.FramesForFullUpdate",
+    "r.Streaming.MaxNumTexturesToStreamPerFrame",
+    "r.Streaming.NumStaticComponentsProcessedPerFrame",
+    "net.UseAdaptiveNetUpdateFrequency",
+    "net.DormancyEnable",
+}
+local CVARS_FLOAT = {
+    "r.ViewDistanceScale",
+    "foliage.DensityScale",
+    "grass.DensityScale",
+    "r.Shadow.DistanceScale",
+    "s.AsyncLoadingTimeLimit",
+    "s.LevelStreamingActorsUpdateTimeLimit",
+    "s.UnregisterComponentsTimeLimit",
+    "r.Streaming.MipBias",
+    "r.StaticMeshLODDistanceScale",
+}
+
+command("dbh.cvars", function(FullCommand, Parameters, OutputDevice)
+    local parts = {}
+    for _, name in ipairs(CVARS_INT) do
+        local v = engine.getCVarInt(name)
+        parts[#parts + 1] = string.format("%s=%s", name, tostring(v))
     end
+    for _, name in ipairs(CVARS_FLOAT) do
+        local v = engine.getCVarFloat(name)
+        parts[#parts + 1] = string.format("%s=%s", name, tostring(v))
+    end
+    local line = table.concat(parts, " ")
+    log.info("cvars: " .. line)
+    log.toConsole("cvars: " .. line, OutputDevice)
 end)
 
 command("dbh.perf", function(FullCommand, Parameters, OutputDevice)
@@ -191,22 +238,10 @@ command("dbh.perf", function(FullCommand, Parameters, OutputDevice)
     perf.start(seconds, label, OutputDevice)
 end)
 
-command("dbh.preset", function(FullCommand, Parameters, OutputDevice)
-    local name = Parameters[1]
-    if name == nil or name == "" or name == "list" then
-        log.toConsole("presets:", OutputDevice)
-        for _, n in ipairs(presets.order) do
-            local p = presets.presets[n]
-            log.toConsole(string.format("  %-13s %s", n, p.desc), OutputDevice)
-            log.toConsole(string.format("  %-13s %s", "", table.concat(p.cmds, "; ")), OutputDevice)
-        end
-        return
-    end
+-- Applies a preset by name; returns okCount, failCount (0, nil if unknown).
+local function applyPreset(name)
     local p = presets.presets[name]
-    if not p then
-        log.toConsole("unknown preset '" .. tostring(name) .. "' (try: dbh.preset list)", OutputDevice)
-        return
-    end
+    if not p then return nil end
     local okCount, failCount = 0, 0
     for _, c in ipairs(p.cmds) do
         local ok, err = engine.execConsole(c)
@@ -219,7 +254,51 @@ command("dbh.preset", function(FullCommand, Parameters, OutputDevice)
             log.warn(string.format("preset '%s': FAILED '%s' -> %s", name, c, tostring(err)))
         end
     end
+    return okCount, failCount
+end
+
+local function listPresets(outputDevice)
+    log.toConsole("presets:", outputDevice)
+    for _, n in ipairs(presets.order) do
+        local p = presets.presets[n]
+        log.toConsole(string.format("  %-13s %s", n, p.desc), outputDevice)
+        log.toConsole(string.format("  %-13s %s", "", table.concat(p.cmds, "; ")), outputDevice)
+    end
+end
+
+command("dbh.preset", function(FullCommand, Parameters, OutputDevice)
+    local name = Parameters[1]
+    if name == nil or name == "" or name == "list" then
+        listPresets(OutputDevice)
+        return
+    end
+    if not presets.presets[name] then
+        log.toConsole("unknown preset '" .. tostring(name) .. "' (try: dbh.preset list)", OutputDevice)
+        return
+    end
+    local okCount, failCount = applyPreset(name)
     log.toConsole(string.format("preset '%s': %d commands sent, %d failed (details in log)", name, okCount, failCount), OutputDevice)
+end)
+
+-- Applies the auto-apply set (or a named preset).
+command("dbh.apply", function(FullCommand, Parameters, OutputDevice)
+    local name = Parameters[1]
+    if name and name ~= "" then
+        if not presets.presets[name] then
+            log.toConsole("unknown preset '" .. tostring(name) .. "'", OutputDevice)
+            return
+        end
+        local okCount, failCount = applyPreset(name)
+        log.toConsole(string.format("applied '%s': %d ok, %d failed", name, okCount, failCount), OutputDevice)
+        return
+    end
+    local totalOk, totalFail = 0, 0
+    for _, n in ipairs(config.AUTO_APPLY_PRESETS) do
+        local ok, fail = applyPreset(n)
+        if ok then totalOk = totalOk + ok; totalFail = totalFail + (fail or 0) end
+    end
+    log.toConsole(string.format("applied auto-apply set (%s): %d ok, %d failed",
+        table.concat(config.AUTO_APPLY_PRESETS, ","), totalOk, totalFail), OutputDevice)
 end)
 
 command("dbh.cmd", function(FullCommand, Parameters, OutputDevice)
@@ -306,9 +385,52 @@ local function startCmdBridge()
 end
 
 ----------------------------------------------------------------------------
+-- auto-apply tuned CVars once the game world/player exists
+----------------------------------------------------------------------------
+
+local autoApplyHandle = nil
+
+local function startAutoApply()
+    if #config.AUTO_APPLY_PRESETS == 0 then return end
+
+    local applied = false
+    local attempts = 0
+
+    local function poll()
+        if applied then return end
+        attempts = attempts + 1
+        if engine.getPlayerController() == nil then
+            if attempts > 900 then   -- ~15 min; stop polling in menus
+                log.warn("auto-apply: no player controller after 15 min, giving up")
+                if autoApplyHandle then pcall(CancelDelayedAction, autoApplyHandle) end
+            end
+            return
+        end
+        applied = true
+        if autoApplyHandle then pcall(CancelDelayedAction, autoApplyHandle) end
+        local totalOk, totalFail = 0, 0
+        for _, n in ipairs(config.AUTO_APPLY_PRESETS) do
+            local ok, fail = applyPreset(n)
+            if ok then totalOk = totalOk + ok; totalFail = totalFail + (fail or 0) end
+        end
+        log.info(string.format("auto-applied (%s): %d ok, %d failed",
+            table.concat(config.AUTO_APPLY_PRESETS, ","), totalOk, totalFail))
+    end
+
+    local ok, handle = pcall(LoopInGameThreadWithDelay, config.AUTO_APPLY_POLL_MS, poll)
+    if ok then
+        autoApplyHandle = handle
+        log.info("auto-apply armed: " .. table.concat(config.AUTO_APPLY_PRESETS, ","))
+    else
+        log.warn("auto-apply not armed: " .. tostring(handle))
+    end
+end
+
+----------------------------------------------------------------------------
 -- boot
 ----------------------------------------------------------------------------
 
 bootReport()
 startCmdBridge()
+startAutoApply()
 log.info("DBHOptimizer loaded - type 'dbh.help' in the console")

@@ -19,6 +19,12 @@ M.HITCH_BAD_MS   = 50.0
 M.HITCH_SEVERE_MS = 100.0
 M.HITCH_FREEZE_MS = 250.0
 
+-- Presets applied automatically once the first PlayerController exists (after boot /
+-- map load). Console CVars do not persist across restarts, so the mod re-applies the
+-- tuned set every launch. Set to {} to disable.
+M.AUTO_APPLY_PRESETS  = { "popin-tuned", "server-tuned", "fps-144" }
+M.AUTO_APPLY_POLL_MS  = 1000
+
 -- Dev command bridge: drop a command line into CMD_FILE and the mod executes it
 -- (dbh.* handlers or any engine console command), appending the console output to
 -- CMD_RESULT. Lets you drive the mod from a terminal/editor without the game window.

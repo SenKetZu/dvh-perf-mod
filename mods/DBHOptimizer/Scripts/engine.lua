@@ -53,79 +53,99 @@ function M.getWorldContext()
 end
 
 ------------------------------------------------------------------------------
--- Console command execution
+-- Console command execution / CVar access
 ------------------------------------------------------------------------------
+--
+-- HISTORY (why this is written so defensively):
+--   * Calling `pc.ConsoleCommand(cmd, true)` from Lua CRASHED the client on 2026-12-28
+--     (minidump UECC-Windows-8D7C05A74769A79C6197E89378EF8447: access violation at
+--     UE4SS.dll+0x2D3822, `call qword ptr [rax+0x80]` reading 0xFFFFFFFFFFFFFFFF).
+--     `ConsoleCommand` is not a UFunction, so indexing it yields an invalid object and
+--     calling it walks off the UE4SS 4.0.0 UFunction-call path.
+--   * `pc:ProcessConsoleExec(cmd, nil, pc)` is safe but only dispatches exec-UFUNCTIONs,
+--     not CVar assignments (it returned false for `r.Shadow.*`).
+--   * Working path (verified on the live client, no crash):
+--         ksl = Default__KismetSystemLibrary
+--         ksl.ExecuteConsoleCommand(nil, cmd, pc)
+--     The nil WorldContextObject is important: UE4SS's UFunction call binding discards
+--     a leading UObject argument, so we pass nil and supply the PlayerController as
+--     SpecificPlayer; ExecuteConsoleCommand then calls SpecificPlayer->ConsoleCommand()
+--     in native code (full CVar + exec + console command support).
+--   * Works around a UE4SS string-conversion quirk: some bound args require `.ToString()`.
 
-local cached = {}
-local strategyNoteLogged = false
+local cachedKsl = nil
 
-local function logStrategy(msg)
-    if not strategyNoteLogged then
-        strategyNoteLogged = true
-        log.info("console exec strategy: " .. msg)
+local function getKSL()
+    if cachedKsl ~= nil then return cachedKsl or nil end
+    local ok, obj = pcall(StaticFindObject, "/Script/Engine.Default__KismetSystemLibrary")
+    if ok and M.isValid(obj) then
+        cachedKsl = obj
+        return obj
     end
+    cachedKsl = false
+    return nil
 end
 
--- Strategy 1: APlayerController.ConsoleCommand(Command, bWriteToLog)
--- APlayerController::ConsoleCommand is a UFUNCTION(Exec). The Lua binding exposes it as a
--- callable function userdata bound to the player controller object.
-local function tryControllerConsoleCommand(pc, cmd)
-    if pc == nil then return false, "no player controller" end
-
-    local fn = cached.pcConsoleCommand
-    if fn == nil then
-        local ok, f = pcall(function() return pc.ConsoleCommand end)
-        if ok and f ~= nil then
-            fn = f
-        else
-            fn = false
-        end
-        cached.pcConsoleCommand = fn
-    end
-    if fn == false then
-        return false, "APlayerController.ConsoleCommand not exposed"
-    end
-
-    local ok, err = pcall(function() fn(cmd, true) end)
-    if ok then return true end
-
-    local ok2, err2 = pcall(function() pc:CallFunction(fn, cmd, true) end)
-    if ok2 then return true end
-
-    return false, tostring(err) .. " | " .. tostring(err2)
+local function fstringToLua(v)
+    if type(v) ~= "userdata" then return v end
+    local ok, s = pcall(function() return v:ToString() end)
+    if ok then return s end
+    return tostring(v)
 end
 
--- Strategy 2: ProcessConsoleExec on the player controller (this is also the path UE4SS hooks
--- for its own console commands).
-local function tryProcessConsoleExec(pc, cmd)
-    if pc == nil then return false, "no player controller" end
-    local ok, err = pcall(function() pc:ProcessConsoleExec(cmd, nil, pc) end)
-    if ok then return true end
-    return false, tostring(err)
-end
-
--- Execute a console command (CVar assignment, exec function or dbh.* command).
+-- Execute a console command (CVar assignment, exec function or engine console command).
 function M.execConsole(cmd)
     if type(cmd) ~= "string" or cmd == "" then
         return false, "empty command"
     end
 
+    local k = getKSL()
+    if not k then
+        return false, "KismetSystemLibrary CDO not found"
+    end
+
     local pc = M.getPlayerController()
-
-    local ok, err = tryControllerConsoleCommand(pc, cmd)
-    if ok then
-        logStrategy("APlayerController.ConsoleCommand")
-        return true
-    end
-    local firstErr = err
-
-    local ok2, err2 = tryProcessConsoleExec(pc, cmd)
-    if ok2 then
-        logStrategy("PlayerController:ProcessConsoleExec")
-        return true
+    if pc == nil then
+        return false, "no player controller"
     end
 
-    return false, string.format("ConsoleCommand: %s | ProcessConsoleExec: %s", tostring(firstErr), tostring(err2))
+    local ok, err = pcall(function() return k.ExecuteConsoleCommand(nil, cmd, pc) end)
+    if not ok then
+        return false, tostring(err)
+    end
+    return true
+end
+
+function M.getCVarInt(name)
+    local k = getKSL()
+    if not k then return nil end
+    local ok, v = pcall(function() return k.GetConsoleVariableIntValue(name) end)
+    if ok then return tonumber(v) end
+    return nil
+end
+
+function M.getCVarFloat(name)
+    local k = getKSL()
+    if not k then return nil end
+    local ok, v = pcall(function() return k.GetConsoleVariableFloatValue(name) end)
+    if ok then return tonumber(v) end
+    return nil
+end
+
+function M.getCVarBool(name)
+    local k = getKSL()
+    if not k then return nil end
+    local ok, v = pcall(function() return k.GetConsoleVariableBoolValue(name) end)
+    if ok then return v end
+    return nil
+end
+
+function M.getCVarString(name)
+    local k = getKSL()
+    if not k then return nil end
+    local ok, v = pcall(function() return k.GetConsoleVariableStringValue(name) end)
+    if ok then return fstringToLua(v) end
+    return nil
 end
 
 ------------------------------------------------------------------------------
