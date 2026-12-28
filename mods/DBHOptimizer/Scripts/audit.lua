@@ -170,6 +170,7 @@ function M.runAudit(outputDevice)
     add("when         : %s", os.date("%Y-%m-%d %H:%M:%S"))
     add("world        : %s", worldName)
     add("controller   : %s", pcName)
+    add("net          : %s", table.concat(engine.probeNet(pc, world), " | "))
     add("engine       : %s | UE4SS %s | EngineTickAvailable=%s",
         engine.getUnrealVersion(), engine.getUe4ssVersion(), tostring(EngineTickAvailable))
 

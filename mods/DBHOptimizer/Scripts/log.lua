@@ -43,6 +43,14 @@ function M.appendFile(path, content)
     return true
 end
 
+function M.readFile(path)
+    local f = io.open(path, "r")
+    if not f then return nil end
+    local content = f:read("*a")
+    f:close()
+    return content
+end
+
 function M.logPath()
     return logPath
 end

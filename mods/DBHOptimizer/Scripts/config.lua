@@ -19,4 +19,12 @@ M.HITCH_BAD_MS   = 50.0
 M.HITCH_SEVERE_MS = 100.0
 M.HITCH_FREEZE_MS = 250.0
 
+-- Dev command bridge: drop a command line into CMD_FILE and the mod executes it
+-- (dbh.* handlers or any engine console command), appending the console output to
+-- CMD_RESULT. Lets you drive the mod from a terminal/editor without the game window.
+M.ENABLE_CMD_BRIDGE = true
+M.CMD_POLL_MS       = 400
+M.CMD_FILE          = M.LOG_DIR .. "/console_cmd.txt"
+M.CMD_RESULT        = M.LOG_DIR .. "/console_result.txt"
+
 return M

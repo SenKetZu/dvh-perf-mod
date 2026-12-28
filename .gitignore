@@ -9,4 +9,5 @@ captures/
 
 # Local editor/tool state
 .codebase-memory/
+.venv/
 *.tmp

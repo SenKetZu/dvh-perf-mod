@@ -174,4 +174,39 @@ function M.findFunction(obj, fnName)
     return nil
 end
 
+------------------------------------------------------------------------------
+-- Net role probes (is this a client, a listen-server host, or standalone?)
+------------------------------------------------------------------------------
+
+-- Returns a list of "key=value" strings for the probes that are exposed to Lua.
+-- On a pure client HasAuthority/IsLocalRole(ROLE_Authority) are false and no GameMode exists;
+-- a listen-server host has authority and a GameMode.
+function M.probeNet(pc, world)
+    local parts = {}
+    local function try(key, fn)
+        local ok, v = pcall(fn)
+        if ok and v ~= nil then
+            if type(v) == "boolean" or type(v) == "number" or type(v) == "string" then
+                parts[#parts + 1] = string.format("%s=%s", key, tostring(v))
+            end
+        end
+    end
+
+    if pc then
+        try("HasAuthority", function() return pc:HasAuthority() end)
+        try("IsLocalController", function() return pc:IsLocalController() end)
+        try("IsLocalPlayerController", function() return pc:IsLocalPlayerController() end)
+        try("LocalRole", function() return pc:GetLocalRole() end)
+        try("RemoteRole", function() return pc:GetRemoteRole() end)
+        try("NetConnection", function() return pc:GetNetConnection() ~= nil end)
+        try("bOnlyLocal", function() return pc.bOnlyPlayerController == true end)
+    end
+    if world then
+        try("world.HasAuthority", function() return world:HasAuthority() end)
+    end
+    try("GameMode", function() local gm = FindFirstOf("GameModeBase"); return gm ~= nil end)
+    try("GameState", function() local gs = FindFirstOf("GameStateBase"); return gs ~= nil end)
+    return parts
+end
+
 return M
