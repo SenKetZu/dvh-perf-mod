@@ -74,6 +74,8 @@ Presets: `popin-tuned`, `server-tuned`, `fps-144`, `shadows-med|low|off|csm`, `v
 - `config/` — `UE4SS-settings.ini` (debug window off, auto-reload on), `mods.txt`.
 - `scripts/` — install / deploy / uninstall / status / bridge / UE4SS downloader.
 - `docs/FINDINGS.md` — measurements, crash analysis and what was applied.
+- `docs/NATIVE-PLUGIN-PLAN.md` — Phase 2 handoff: native C++ plugin plan (MinHook, target RVAs,
+  safety rules, measured game-thread profile).
 - `AGENTS.md` — step-by-step install/usage guide for an AI assistant.
 
 ## Safety notes
