@@ -58,6 +58,31 @@ observe-only run also showed `GetQuadTreeAtLocation` is called 5–9 M times/s, 
   `ForEachAttachedActors` ~12/s, `GetQuadTreeAtLocation` **5–9 M/s** (0.11 µs each = 0.5–1 s per
   5 s of wall time, menu included!), `UWorld::Tick` ~90/s (inclusive ~8 ms each).
 
+## Honest gain estimate (what the numbers actually support)
+
+The simple caches were never A/B'd end to end (the only run with `cache_functions=1` hit the
+negative-cache bug and was disabled 90 s later), so "does it help" is still OPEN. What the
+per-call timings do say:
+
+- `FindFunctionByName`: 69k calls/s × 0.49 µs ≈ 34 ms/s = **~3% of the game thread** in the
+  menu. Caching 94% of it saves ~3% of the game thread ≈ ~0.5 ms/frame at 15 ms/frame → +3% fps.
+- `ImplementsInterface` / `FindComponentByClass` / `GetComponentsByInterface` /
+  `ForEachAttachedActors` in the menu: 0.04–0.06% each → **negligible**. They only matter in
+  a live world with a client (the sampler: reflection/component lookup 18.1% of in-exe samples).
+- `GetQuadTreeAtLocation` at 5–9 M calls/s is the one genuinely big item — and note the
+  measured 0.11 µs/call includes our `__rdtsc()` pair + atomic increments. At 8 M/s that wrapper
+  alone is ~10–20% of a core, so **observe-mode on this function is not free**; any future
+  attempt must count without timing (or sample 1 in N) and must memoise/throttle the recursion
+  (per component + quantised query cell), which is riskier than the reflection caches.
+- Sum of everything that is both cheap and safe to cache ≈ **+3–6% fps**, not the +10% hoped for.
+  Reaching the larger part of the 18.1% needs `ForEachAttachedActors` /
+  `ForEachComponent_Internal<UVehicleWheelBase>` replay (lambda ABI) or the Blueprint fix
+  (Option 2), both high-risk.
+
+If this is ever picked up again, the order to try is: (1) observe mode WITHOUT per-call rdtsc on
+`GetQuadTreeAtLocation`, (2) `cache_functions` positive-only A/B in a host+client session using
+`logs\ab_gt.ps1`, (3) only then `cache_components`, (4) quadtree memoisation last.
+
 ## TL;DR / decision
 
 - Lua + CVar tuning is exhausted (see "What is already done" and "Bottleneck"). No Lua-toggleable
