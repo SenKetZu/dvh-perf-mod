@@ -219,3 +219,62 @@ log-in and physics works again). Conclusion: never toggle `p.Chaos.Simulation.En
 solver iteration/friction CVars on a live world; the Chaos solve stack caches its config and does
 not re-initialise. The `physics-light` preset and the `physics-light` A/B test entry were
 removed from the mod and from `scripts/ab-test.ps1`.
+## External sampling profile of the host (2026-12-28 19:38-19:49)
+
+Method: `scripts/sample-thread.py` (read-only: OpenThread/SuspendThread/GetThreadContext/
+ResumeThread + ReadProcessMemory of the stack; no injection, no hooks), 1 kHz, 10-12 s, then
+symbolised against `DriveBeyondHorizons-Win64-Shipping.pdb` with llvm-symbolizer
+(`--relative-address --output-style=JSON`).
+
+Host state: listen server with 1 client connected, ~45-68 fps (it swings a lot with location),
+GPU 46-53%, game thread (TID 2636 = GetGameThreadId) 75-83%, render thread (TID 24128) 70-78%.
+
+Game thread (10000 samples):
+- 20.8% ntdll+0x166474 = NtWaitForSingleObject (frame sync wait).
+- 33.8% own exe code, spread across many functions (no single dominant one):
+  - Blueprint VM: UObject::execLocalVariable 4.3%, ProcessLocalScriptFunction 3.3%,
+    ProcessScriptFunction 2.9%, execInstanceVariable 2.7%, execCallMathFunction 1.2%,
+    execLocalVirtualFunction 1.2%, ProcessContextOpcode 1.2%, execDynamicCast 0.9%,
+    UFunction::Invoke 1.0%, execLet/execLetBool 1.4%, CallFunction 0.8% ...
+  - Reflection / component lookup: AActor::ForEachAttachedActors 4.5%,
+    AActor::FindComponentByClass 3.3%, AActor::GetComponentsByInterface 2.5% (top caller:
+    UActorSoundParameterInterface::GetImplementers), AActor::ForEachComponent_Internal<UVehicleWheelBase>
+    2.5% (caller: UDBHFlightRigSubsystem::GetFlightParts), UClass::FindFunctionByName 2.0%,
+    UClass::ImplementsInterface 1.8%, StaticFindObjectFastInternalThreadSafe 1.2%,
+    TSet<UObjectBase*> inserts 1.1%, FWeakObjectPtr::IsValid 0.8%.
+  - Landscape (SantorLand plugin): USLLandscapeComponent::GetQuadTreeAtLocation 4.2% (recursive),
+    USLLandscapeComponent::DrawPMC (component tick) and DrawQuadTree (with FString-format TMap).
+  - Chaos: TAABBTree traversal 1.9% + 0.7%, FPerShapeData::UpdateShapeBounds 1.5%,
+    FPhysicsSolverBase::AdvanceAndDispatch, FDirtyRigidParticleData.
+  - Tick machinery: FTickFunction::QueueTickFunction 2.7%, TGraphTask<FTickFunctionTask>::ExecuteTask
+    2.6%, FTickTaskSequencer, FGraphEvent::DispatchSubsequents, FStallingTaskQueue::Pop.
+  - Transforms: USceneComponent::UpdateChildTransforms 2.1%, UpdateComponentToWorld*.
+  - Allocator churn: FMallocBinned2 Realloc 2.9% / Free 1.5% / Malloc 0.9%.
+- ~41% of samples are in other modules / long tail (<0.1% each).
+
+Render thread (10000 samples): 31.5% ntdll wait, nvwgf2umx (D3D11 driver) 11.7%,
+d3d11.dll 3.0%, own exe 13.7% (FMallocBinned2 Free/Malloc/Realloc, FD3D11DynamicRHI
+SetResourcesFromTables / RHISetShaderUniformBuffer / RHISetStreamSource / LockBuffer,
+FHierarchicalStaticMeshSceneProxy::GetDynamicMeshElements, FInstanceSceneShaderData::Build,
+FConvexVolume::IntersectBox, FRDGBuilder::Execute).
+
+A/B attribution on the host (interleaved, game-thread busy ms/frame = GT CPU ms / frames):
+| step | fps | GT ms/frame |
+|---|---|---|
+| base | 68.1 | 13.2 |
+| all 487 actor ticks off (dbh.ticks off) | 55.9 | 16.2 |
+| base again | 67.7 | 13.0 |
+| base | 46.2 | 18.0 |
+| SLLandscapeComponent ticks off (10 comps) | 43.8 | 16.6 |
+| base | 45.6 | 16.6 |
+| base | 45.6 | 18.0 |
+| Ultra Dynamic Weather + Sky ticks off | 46.0 | 17.4 |
+| base | 48.6 | 17.1 |
+
+=> Disabling actor ticks, SLLandscapeComponent ticks, weather/sky ticks or lowering the net
+tick rate to 1 (40.7 vs 39.8 fps) did NOT improve the host frame time. The game-thread cost is
+spread across Blueprint VM + per-frame reflection/component lookups + engine tick machinery,
+not concentrated in one Lua-togglable system.
+
+New mod command: `dbh.ticks off|on` (test-only; disables/re-enables actor PrimaryActorTick,
+keeps PlayerController/pawn). New tool: `scripts/sample-thread.py` (external sampler).

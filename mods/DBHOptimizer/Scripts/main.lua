@@ -116,6 +116,7 @@ command("dbh.help", function(FullCommand, Parameters, OutputDevice)
         "  dbh.net                  - net role probes (client vs listen-server host)",
         "  dbh.session [status|apply] - client/server session tuning state (host tick rate, GC, cosmetic ticks)",
         "  dbh.deepstats            - counts: simulated bodies, PCG, lights, decals, instanced meshes",
+        "  dbh.ticks off|on         - test only: disable/re-enable actor ticks (A/B attribution)",
         "  dbh.cvar <name>          - read one CVar value",
         "  bridge: write a command into logs/console_cmd.txt -> output in logs/console_result.txt",
     }
@@ -418,6 +419,57 @@ end)
 
 command("dbh.objects", function(FullCommand, Parameters, OutputDevice)
     audit.runObjectHistogram(OutputDevice, Parameters[1])
+end)
+
+-- Test-only: disable / re-enable actor ticks (all actors except the local PlayerController
+-- and its pawn). Used for A/B attribution of the game-thread cost; always restore with 'on'.
+local ticksSaved = nil
+command("dbh.ticks", function(FullCommand, Parameters, OutputDevice)
+    local arg = Parameters[1]
+    if arg == "off" then
+        if ticksSaved then
+            log.toConsole("ticks already off (" .. #ticksSaved .. " actors)", OutputDevice)
+            return
+        end
+        local pc = engine.getPlayerController()
+        local pawn = nil
+        if pc then
+            local ok, p = pcall(function() return pc.Pawn end)
+            if ok and engine.isValid(p) then pawn = p end
+        end
+        local saved = {}
+        local okList, actors = pcall(FindAllOf, "Actor")
+        if not okList or type(actors) ~= "table" then actors = {} end
+        for i = 1, #actors do
+            local a = actors[i]
+            if engine.isValid(a) and a ~= pc and a ~= pawn then
+                local okT, can = pcall(function() return a.PrimaryActorTick.bCanEverTick end)
+                if okT and can == true then
+                    local okSet = pcall(function() a:SetActorTickEnabled(false) end)
+                    if okSet then saved[#saved + 1] = a end
+                end
+            end
+        end
+        ticksSaved = saved
+        log.toConsole("ticks off: " .. #saved .. " actors disabled (PC/pawn kept)", OutputDevice)
+    elseif arg == "on" then
+        if not ticksSaved then
+            log.toConsole("ticks were not off", OutputDevice)
+            return
+        end
+        local n = 0
+        for i = 1, #ticksSaved do
+            local a = ticksSaved[i]
+            if engine.isValid(a) then
+                local okSet = pcall(function() a:SetActorTickEnabled(true) end)
+                if okSet then n = n + 1 end
+            end
+        end
+        ticksSaved = nil
+        log.toConsole("ticks restored: " .. n, OutputDevice)
+    else
+        log.toConsole("usage: dbh.ticks off|on (state: " .. (ticksSaved and ("off, " .. #ticksSaved .. " actors") or "on") .. ")", OutputDevice)
+    end
 end)
 
 command("dbh.eval", function(FullCommand, Parameters, OutputDevice)
