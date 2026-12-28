@@ -202,3 +202,20 @@ Interleaved-baseline results (delta = test - avg(B1,B2); noise ~ +-1 ms):
 Host FPS also drifts a lot over time in a live session (50 -> 35 -> 45 fps within minutes depending
 on location/streaming/player activity), so any CVar A/B on the host must use an interleaved
 baseline (`scripts/ab-test.ps1` now does B1 -> test -> B2 and reuses B2 as the next B1).
+## Physics incident (2026-12-28 19:21-19:33) - DO NOT toggle Chaos at runtime
+
+During the host A/B tests, `dbh.cmd p.Chaos.Simulation.Enable 0` then `1` and the
+`physics-light` CVars (`p.Chaos.Solver.Iterations.Position/Velocity 2/1`,
+`p.Chaos.Solver.Collision.PositionFrictionIterations/VelocityFrictionIterations 0`,
+`p.MaxPhysicsDeltaTime 0.05`, `p.IterationsPerTimeSlice 4`, `p.AsyncCharacterMovement 1`)
+were applied and restored. Even after restoring the CVars to their previous values
+(`-1` / `0`), the running game stayed broken:
+- loose objects slid on the floor with **no friction/drag** (gamma/friction solver lost);
+- host collapsed to **17.3 fps / 57.9 ms** (p50 57, p99 83) with **game thread 55% and GPU 26%**
+  (threads mostly waiting on the corrupted physics state).
+
+Only a **full game restart** fixed it (after restart the host is back to 93.5 fps / 10.7 ms at
+log-in and physics works again). Conclusion: never toggle `p.Chaos.Simulation.Enable` or Chaos
+solver iteration/friction CVars on a live world; the Chaos solve stack caches its config and does
+not re-initialise. The `physics-light` preset and the `physics-light` A/B test entry were
+removed from the mod and from `scripts/ab-test.ps1`.
