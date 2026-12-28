@@ -115,6 +115,9 @@ command("dbh.help", function(FullCommand, Parameters, OutputDevice)
         "  dbh.eval <lua>           - run a Lua snippet in the mod's environment",
         "  dbh.net                  - net role probes (client vs listen-server host)",
         "  dbh.session [status|apply] - client/server session tuning state (host tick rate, GC, cosmetic ticks)",
+        "  dbh.reptrim              - host only: trim NetUpdateFrequency/alwaysRelevant of worldgen props",
+        "  dbh.deepstats            - counts: simulated bodies, PCG, lights, decals, instanced meshes",
+        "  dbh.cvar <name>          - read one CVar value",
         "  bridge: write a command into logs/console_cmd.txt -> output in logs/console_result.txt",
     }
     for _, line in ipairs(help) do
@@ -176,6 +179,15 @@ command("dbh.session", function(FullCommand, Parameters, OutputDevice)
         log.toConsole("session: " .. session.applyNow(), OutputDevice)
     else
         log.toConsole("session: " .. session.statusLine(), OutputDevice)
+    end
+end)
+
+command("dbh.reptrim", function(FullCommand, Parameters, OutputDevice)
+    local ok, msg = pcall(session.trimReplication)
+    if ok then
+        log.toConsole(msg, OutputDevice)
+    else
+        log.toConsole("reptrim error: " .. tostring(msg), OutputDevice)
     end
 end)
 
@@ -248,6 +260,67 @@ command("dbh.cvars", function(FullCommand, Parameters, OutputDevice)
     local line = table.concat(parts, " ")
     log.info("cvars: " .. line)
     log.toConsole("cvars: " .. line, OutputDevice)
+end)
+
+-- Read one CVar as a string (works for int/float/bool CVars; empty when the CVar does not exist).
+command("dbh.cvar", function(FullCommand, Parameters, OutputDevice)
+    local name = Parameters[1]
+    if not name or name == "" then
+        log.toConsole("usage: dbh.cvar <cvar name>", OutputDevice)
+        return
+    end
+    local s = engine.getCVarString(name)
+    if s == nil or s == "" then
+        local v = engine.getCVarFloat(name)
+        s = tostring(v)
+    end
+    log.toConsole(string.format("%s=%s", name, tostring(s)), OutputDevice)
+end)
+
+-- Counts the heavy scene objects: simulated physics bodies, PCG components, lights, decals,
+-- instanced meshes. Tells us where the world-gen / physics / render cost actually sits.
+command("dbh.deepstats", function(FullCommand, Parameters, OutputDevice)
+    local lines = {}
+    local function add(k, v) lines[#lines + 1] = string.format("%-28s %s", k, tostring(v)) end
+
+    local actors = FindAllOf("Actor") or {}
+    local n = #actors
+    add("actors", n)
+
+    local sim = 0
+    local comps = 0
+    for i = 1, n do
+        local a = actors[i]
+        if engine.isValid(a) then
+            local okRoot, root = pcall(function() return a.RootComponent end)
+            if okRoot and engine.isValid(root) then
+                local ok, isSim = pcall(function() return root.IsSimulatingPhysics end)
+                if ok and isSim == true then sim = sim + 1 end
+                comps = comps + 1
+            end
+        end
+    end
+    add("simulating root primitives", sim)
+    add("root components readable", comps)
+
+    local classes = {
+        "PCGComponent", "PCGPartitionActor", "PCGWorldActor", "SLLandscapePCG",
+        "StaticMeshComponent", "InstancedStaticMeshComponent", "HierarchicalInstancedStaticMeshComponent",
+        "SkeletalMeshComponent", "NiagaraComponent", "ParticleSystemComponent",
+        "DecalComponent", "PointLightComponent", "SpotLightComponent", "RectLightComponent",
+        "DirectionalLightComponent", "SkyLightComponent", "PostProcessComponent",
+        "ExponentialHeightFogComponent", "VolumetricCloudComponent", "LandscapeComponent",
+        "StaticMeshActor", "FoliageInstancedStaticMeshComponent", "InstancedFoliageActor",
+    }
+    for _, cls in ipairs(classes) do
+        local ok, list = pcall(FindAllOf, cls)
+        local count = (ok and type(list) == "table") and #list or -1
+        add(cls, count)
+    end
+
+    local text = table.concat(lines, "\n")
+    log.info("deepstats:\n" .. text)
+    log.toConsole("deepstats: " .. table.concat(lines, " | "), OutputDevice)
 end)
 
 command("dbh.perf", function(FullCommand, Parameters, OutputDevice)

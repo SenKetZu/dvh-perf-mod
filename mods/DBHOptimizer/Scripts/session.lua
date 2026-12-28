@@ -355,4 +355,67 @@ function M.role()
     return S.role
 end
 
+----------------------------------------------------------------------------
+-- Host-side replication trimming (world-generation actors replicated at 100 Hz)
+----------------------------------------------------------------------------
+-- Measured on the host: 833 replicated actors, 373 bAlwaysRelevant, SLLandscapePCG
+-- (444-1202 instances) and PRRoad at NetUpdateFrequency=100 Hz. Those are static world
+-- geometry/worldgen actors; replicating them at 100 Hz to every client is pure waste.
+-- Only allowed on the authority (host); purely a replication-rate change (no sim change).
+
+local REP_TRIM = {
+    { class = "SLLandscapePCG", hz = 1 },
+    { class = "PRRoad", hz = 1 },
+    { class = "PRRoadState", hz = 1 },
+    { class = "BP_Fence_Wire_C", hz = 2 },
+    { class = "BP_Fence_E_C", hz = 2 },
+    { class = "BP_Fence_G_C", hz = 2 },
+    { class = "BP_Paille_A_C", hz = 2 },
+    { class = "BP_Paille_B_C", hz = 2 },
+    { class = "BP_PoopCow_A_C", hz = 2 },
+    { class = "BP_PoopCow_B_C", hz = 2 },
+    { class = "BP_Cow_C", hz = 5 },
+    { class = "GasBarrelGaz_C", hz = 2 },
+    { class = "SmallGasBarrel_C", hz = 2 },
+    { class = "WaterTank_C", hz = 2 },
+}
+
+function M.trimReplication()
+    local world = engine.getWorld()
+    local authority = false
+    local okAuth, a = pcall(function() return world and world:HasAuthority() end)
+    if okAuth and a ~= nil then authority = a == true end
+    if not authority then
+        return "replication trim skipped: only the host (HasAuthority) may trim replication"
+    end
+
+    local changedFreq, changedAlways, total = 0, 0, 0
+    for _, entry in ipairs(REP_TRIM) do
+        local ok, actors = pcall(FindAllOf, entry.class)
+        if ok and type(actors) == "table" then
+            for i = 1, #actors do
+                local actor = actors[i]
+                if engine.isValid(actor) then
+                    total = total + 1
+                    local okF, curF = pcall(function() return actor.NetUpdateFrequency end)
+                    local cur = tonumber(curF)
+                    if okF and cur and cur > entry.hz then
+                        local okSet = pcall(function() actor.NetUpdateFrequency = entry.hz end)
+                        if okSet then changedFreq = changedFreq + 1 end
+                    end
+                    local okA, curA = pcall(function() return actor.bAlwaysRelevant end)
+                    if okA and curA == true then
+                        local okSet2 = pcall(function() actor.bAlwaysRelevant = false end)
+                        if okSet2 then changedAlways = changedAlways + 1 end
+                    end
+                end
+            end
+        end
+    end
+    local msg = string.format("replication trim: %d actors matched, %d NetUpdateFrequency lowered, %d bAlwaysRelevant cleared",
+        total, changedFreq, changedAlways)
+    log.info(msg)
+    return msg
+end
+
 return M
