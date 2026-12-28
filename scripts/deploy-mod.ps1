@@ -1,7 +1,8 @@
-# Copies mods\DBHOptimizer, the native plugin (if built) and config\mods.txt into the
-# installed UE4SS Mods folder.
-# Usage: powershell -File scripts\deploy-mod.ps1 [-BuildNative] [-SkipNative]
-param([switch]$BuildNative, [switch]$SkipNative)
+# Copies mods\DBHOptimizer and config\mods.txt into the installed UE4SS Mods folder.
+# DBHNative (the experimental native plugin) is NOT deployed unless -IncludeNative is passed;
+# without it, an already-installed Mods\DBHNative folder is removed.
+# Usage: powershell -File scripts\deploy-mod.ps1 [-IncludeNative] [-BuildNative]
+param([switch]$IncludeNative, [switch]$BuildNative)
 . "$PSScriptRoot\common.ps1"
 
 $gameRoot = Get-GameRoot
@@ -20,20 +21,18 @@ Copy-Item $src $dst -Recurse -Force
 # mods.txt is the single source of truth from config\mods.txt
 Copy-Item (Join-Path $script:ConfigDir 'mods.txt') (Join-Path $modsDst 'mods.txt') -Force
 
-# native plugin (optional: only when it has been built)
-if (-not $SkipNative) {
+# native plugin: opt-in only (experimental, see docs\NATIVE-PLUGIN-PLAN.md)
+$nativeDst = Join-Path $modsDst 'DBHNative'
+if ($IncludeNative) {
     $nativeBuild = Join-Path $script:RepoRoot 'native\DBHNative\build.ps1'
     $nativeDll = Join-Path $script:RepoRoot 'native\DBHNative\build\DBHNative.dll'
     if ($BuildNative) { & $nativeBuild }
     if (Test-Path $nativeDll) {
-        $nativeDst = Join-Path $modsDst 'DBHNative\dlls'
-        New-Item -ItemType Directory -Force -Path $nativeDst | Out-Null
-        $nativeTarget = Join-Path $nativeDst 'main.dll'
+        New-Item -ItemType Directory -Force -Path (Join-Path $nativeDst 'dlls') | Out-Null
+        $nativeTarget = Join-Path $nativeDst 'dlls\main.dll'
         try {
             Copy-Item $nativeDll $nativeTarget -Force -ErrorAction Stop
             Write-Host "Deployed DBHNative          -> $nativeTarget"
-            $pending = "$nativeTarget.pending"
-            if (Test-Path $pending) { Remove-Item $pending -Force }
         }
         catch {
             # the game has main.dll loaded: keep the new build next to it and retry later
@@ -43,6 +42,15 @@ if (-not $SkipNative) {
     }
     else {
         Write-Host 'DBHNative not built yet (run native\DBHNative\build.ps1 or pass -BuildNative); skipping.'
+    }
+}
+elseif (Test-Path $nativeDst) {
+    try {
+        Remove-Item $nativeDst -Recurse -Force -ErrorAction Stop
+        Write-Host 'Removed DBHNative (not included in this deploy).'
+    }
+    catch {
+        Write-Warning "Could not remove $nativeDst (game running / DLL loaded). Close the game and re-run scripts\deploy-mod.ps1."
     }
 }
 

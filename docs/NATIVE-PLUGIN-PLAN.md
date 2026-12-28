@@ -3,7 +3,14 @@
 Read this together with `docs/FINDINGS.md` (all measurements) and `AGENTS.md` (install/usage for
 the Lua mod). Everything below is verified against the live game unless marked "to verify".
 
-## STATUS (2026-12-28, end of session) — Phases A, B and C implemented
+## STATUS (2026-12-28, end of session) — Phases A, B and C implemented, then PARKED (disabled)
+
+**Current state: DBHNative is disabled and not installed.** `config\mods.txt` has `DBHNative : 0`,
+`scripts\deploy-mod.ps1` removes `Mods\DBHNative` unless `-IncludeNative`, and `native.ini` has
+`enabled=0`. Only the Lua mod (DBHOptimizer) runs. The code + tools stay in the repo for later.
+Reason: after the cache incident below, the user asked to remove the native changes; the
+observe-only run also showed `GetQuadTreeAtLocation` is called 5–9 M times/s, so a per-call
+`rdtsc` wrapper there is itself a measurable cost.
 
 - `native\DBHNative\` builds to `build\DBHNative.dll` (MSVC 14.51, /MD, ~60 KB, exports only
   `start_mod` / `uninstall_mod`). UE4SS's release ships no C++ headers and its Unreal header
