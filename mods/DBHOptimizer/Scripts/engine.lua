@@ -149,6 +149,47 @@ function M.getCVarString(name)
 end
 
 ------------------------------------------------------------------------------
+-- On-screen text (KismetSystemLibrary.PrintString)
+------------------------------------------------------------------------------
+-- UE 5.2 signature:
+--   PrintString(WorldContextObject, InString, bPrintToScreen, bPrintToLog,
+--               TextColor(FLinearColor), Duration(float), Key(FName))
+-- The UE4SS UFunction binding pops each supplied arg from index 1 in order, so the
+-- call passes all 7 args: nil world context, string, two bools, an FLinearColor table,
+-- a float duration and an FName key (so repeated calls update one line instead of
+-- stacking). Key needs an FName userdata: UEHelpers.FindFName, else NAME_None.
+
+local cachedPrintKey = nil
+local printKeyResolved = false
+
+local function getPrintKey()
+    if printKeyResolved then return cachedPrintKey end
+    printKeyResolved = true
+    if UEHelpers then
+        local ok, key = pcall(function() return UEHelpers.FindFName("DBHFpsOverlay") end)
+        if ok and key ~= nil then
+            cachedPrintKey = key
+            return cachedPrintKey
+        end
+    end
+    cachedPrintKey = (NAME_None ~= nil) and NAME_None or nil
+    return cachedPrintKey
+end
+
+function M.printString(text, duration, color)
+    local k = getKSL()
+    if not k then return false, "KismetSystemLibrary CDO not found" end
+    local key = getPrintKey()
+    if key == nil then return false, "no FName key available" end
+    local c = color or { R = 1.0, G = 0.9, B = 0.2, A = 1.0 }
+    local ok, err = pcall(function()
+        return k.PrintString(nil, tostring(text), true, false, c, duration or 0.5, key)
+    end)
+    if not ok then return false, tostring(err) end
+    return true
+end
+
+------------------------------------------------------------------------------
 -- Version info
 ------------------------------------------------------------------------------
 

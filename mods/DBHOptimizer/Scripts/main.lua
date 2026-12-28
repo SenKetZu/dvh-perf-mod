@@ -7,6 +7,7 @@ local engine  = require("engine")
 local perf    = require("perf")
 local audit   = require("audit")
 local presets = require("presets")
+local overlay = require("overlay")
 
 local appliedCmds = {}
 local handlers = {}
@@ -104,6 +105,7 @@ command("dbh.help", function(FullCommand, Parameters, OutputDevice)
         "  dbh.probe                - read-back of key CVar values (read-only)",
         "  dbh.cvars                - print a table of optimisation-relevant CVars",
         "  dbh.perf [secs] [label]  - sample frame times (default 20s); 'dbh.perf stop' ends early",
+        "  dbh.fps [on|off|status]  - on-screen game FPS overlay (toggle with no args)",
         "  dbh.preset [name|list]   - apply a CVar preset (popin-tuned, server-tuned, fps-144, shadows-*, view-*, resolution, stream-smooth, baseline)",
         "  dbh.apply [preset]       - apply the auto-apply tuned set (or a named preset)",
         "  dbh.cmd <console cmd>    - run any console command through the mod (logged)",
@@ -151,6 +153,7 @@ command("dbh.status", function(FullCommand, Parameters, OutputDevice)
     end
 
     log.toConsole("perf : " .. perf.statusLine(), OutputDevice)
+    log.toConsole("fps  : " .. overlay.statusLine(), OutputDevice)
     log.toConsole(string.format("console cmds applied by mod: %d | log: %s", #appliedCmds, log.logPath()), OutputDevice)
     local fileOk, fileErr = log.fileStatus()
     if not fileOk then
@@ -162,6 +165,22 @@ command("dbh.net", function(FullCommand, Parameters, OutputDevice)
     local pc = engine.getPlayerController()
     local world = engine.getWorld()
     log.toConsole("net: " .. table.concat(engine.probeNet(pc, world), " | "), OutputDevice)
+end)
+
+command("dbh.fps", function(FullCommand, Parameters, OutputDevice)
+    local arg = Parameters[1]
+    if arg == "on" then
+        local ok, err = overlay.start()
+        log.toConsole("fps overlay: " .. (ok and "on" or ("failed: " .. tostring(err))), OutputDevice)
+    elseif arg == "off" then
+        overlay.stop()
+        log.toConsole("fps overlay: off", OutputDevice)
+    elseif arg == "status" then
+        log.toConsole("fps overlay: " .. overlay.statusLine(), OutputDevice)
+    else
+        local on = overlay.toggle()
+        log.toConsole("fps overlay: " .. (on and "on" or "off"), OutputDevice)
+    end
 end)
 
 command("dbh.probe", function(FullCommand, Parameters, OutputDevice)
@@ -433,4 +452,7 @@ end
 bootReport()
 startCmdBridge()
 startAutoApply()
+if config.FPS_OVERLAY_DEFAULT_ON then
+    overlay.start()
+end
 log.info("DBHOptimizer loaded - type 'dbh.help' in the console")

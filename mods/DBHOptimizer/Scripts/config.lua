@@ -25,6 +25,12 @@ M.HITCH_FREEZE_MS = 250.0
 M.AUTO_APPLY_PRESETS  = { "popin-tuned", "server-tuned", "fps-144" }
 M.AUTO_APPLY_POLL_MS  = 1000
 
+-- On-screen game-FPS overlay (KismetSystemLibrary.PrintString). Toggle with "dbh.fps".
+-- The UE4SS debug window's own FPS counter measures its ImGui thread, not the game.
+M.FPS_OVERLAY_DEFAULT_ON = true
+M.FPS_OVERLAY_UPDATE_MS  = 500
+M.FPS_OVERLAY_COLOR      = { R = 1.0, G = 0.9, B = 0.2, A = 1.0 }
+
 -- Dev command bridge: drop a command line into CMD_FILE and the mod executes it
 -- (dbh.* handlers or any engine console command), appending the console output to
 -- CMD_RESULT. Lets you drive the mod from a terminal/editor without the game window.
