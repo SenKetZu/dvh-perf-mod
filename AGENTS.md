@@ -69,7 +69,12 @@ It needs no compiler on the player's PC: the built DLL is deployed by `scripts\d
   load with `observe_only=1`: timing-only hooks, no behaviour change).
 - Log: `%LOCALAPPDATA%\DriveBeyondHorizons\Saved\DBHOptimizer\native.log`.
 - Inspect / toggle without a restart: `powershell -File scripts\native.ps1`;
-  e.g. `powershell -File scripts\native.ps1 -Set observe_only=0 cache_functions=1`.
+  e.g. `powershell -File scripts\native.ps1 -Set "observe_only=0,cache_functions=1"`.
+  **Leave `observe_only=1` by default.** The `cache_*` toggles are experimental: on 2026-12-28
+  enabling `cache_functions` in a live world made objects stop spawning (fuel dispenser
+  missing) because the first build cached "not found" / "does not implement" results; the code
+  was fixed to cache positive results only, but any cache test must be checked in-game.
+  `enabled=0` makes the plugin fully inert (no hooks installed).
 - Expected log lines after a launch: `DBHNative 0.1.0 loaded`, `game window found`, `hook ... ready`
   and every 5 s a `  <function> calls=.. orig=.. hits=.. total=.. ms` line.
 - If the game updates, the prologue check fails and logs `SKIP <fn> @+0x... prologue mismatch`

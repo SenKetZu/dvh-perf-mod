@@ -35,6 +35,21 @@ the Lua mod). Everything below is verified against the live game unless marked "
   RDX (so `GetComponentsByInterface` is `rcx=this, rdx=retbuf, r8=UInterface*)`), `TArray` = {
   data, num(int32), max(int32) }, `TFunctionRef` passed by pointer (`rdx`), `UWorld::Tick` =
   `rcx=this, edx=TickType, xmm2=DeltaSeconds`.
+- **INCIDENT 2026-12-28 20:29:38–20:31:14 — never cache negative results.** `cache_functions=1`
+  was turned on live in-world; ~90 s later the user reported "no objects spawn, no fuel
+  dispenser". Cause: the first version cached `nullptr` from `FindFunctionByName` and `false`
+  from `ImplementsInterface`; blueprint classes populate their function/interface tables while
+  they load/construct, so an early "not found" stuck for up to the 30 s epoch and made Blueprint
+  spawn logic silently skip. The save was NOT touched (last autosave 17:13, nothing written in
+  the window). Fixed: both caches now store POSITIVE results only (`result != nullptr` / `true`),
+  `cache_components` already only stored non-empty arrays. Hooks were disabled live within
+  seconds of the report and `native.ini` now ships `enabled=0` after that; re-enable only for
+  `observe_only` runs. Also: `scripts\native.ps1` takes `-Set "k=v,k=v"`, and
+  `scripts\deploy-mod.ps1` leaves `main.dll.pending` + a warning when the game has the DLL open.
+- Measured with the hooks in observe mode (menu, no client): `FindFunctionByName` ~70k/s,
+  `ImplementsInterface` ~4k/s, `FindComponentByClass` ~450/s, `GetComponentsByInterface` ~4/s,
+  `ForEachAttachedActors` ~12/s, `GetQuadTreeAtLocation` **5–9 M/s** (0.11 µs each = 0.5–1 s per
+  5 s of wall time, menu included!), `UWorld::Tick` ~90/s (inclusive ~8 ms each).
 
 ## TL;DR / decision
 

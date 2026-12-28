@@ -176,6 +176,12 @@ namespace dbh
         // cache: UClass::FindFunctionByName(FName, EIncludeSuperFlag) -> UFunction*
         // Direct-mapped table keyed by (UClass*, FName bits, flag); entries expire
         // when the epoch bumps (TTL / world change).
+        //
+        // POSITIVE RESULTS ONLY (result != nullptr). Caching a "not found" is NOT
+        // safe: blueprint classes are still populating their function maps while
+        // they load / are constructed, so a null cached early would keep being
+        // returned and silently skip Blueprint code (seen live 2026-12-28: in-game
+        // objects stopped spawning, fuel dispenser missing).
         // -------------------------------------------------------------------------
         constexpr uint32_t kFindFnSlots = 1024;
         struct FindFnEntry
@@ -191,6 +197,8 @@ namespace dbh
 
         // -------------------------------------------------------------------------
         // cache: UClass::ImplementsInterface(const UClass*) -> bool
+        // POSITIVE RESULTS ONLY (true): a class that does not implement an interface
+        // yet may implement it once its interface array is linked.
         // -------------------------------------------------------------------------
         constexpr uint32_t kIfaceSlots = 512;
         struct IfaceEntry
@@ -261,7 +269,7 @@ namespace dbh
                 e = g_findfn[idx];
                 ReleaseSRWLockShared(&g_findfn_lock);
 
-                if (e.epoch == epoch && e.self == key && e.name == name && e.include_super == include_super)
+                if (e.epoch == epoch && e.self == key && e.name == name && e.include_super == include_super && e.result != nullptr)
                 {
                     record_hit(kSlotFindFunctionByName);
                     return e.result;
@@ -271,14 +279,19 @@ namespace dbh
                 void* const result = orig(self, name, include_super);
                 record_orig(kSlotFindFunctionByName, __rdtsc() - c0);
 
-                AcquireSRWLockExclusive(&g_findfn_lock);
-                FindFnEntry& slot = g_findfn[idx];
-                slot.self = key;
-                slot.name = name;
-                slot.result = result;
-                slot.include_super = include_super;
-                slot.epoch = epoch;
-                ReleaseSRWLockExclusive(&g_findfn_lock);
+                // never memoise "not found": the class may simply not have its
+                // function table populated yet (blueprint classes loading)
+                if (result)
+                {
+                    AcquireSRWLockExclusive(&g_findfn_lock);
+                    FindFnEntry& slot = g_findfn[idx];
+                    slot.self = key;
+                    slot.name = name;
+                    slot.result = result;
+                    slot.include_super = include_super;
+                    slot.epoch = epoch;
+                    ReleaseSRWLockExclusive(&g_findfn_lock);
+                }
                 return result;
             }
 
@@ -304,23 +317,27 @@ namespace dbh
                 e = g_iface[idx];
                 ReleaseSRWLockShared(&g_iface_lock);
 
-                if (e.epoch == epoch && e.cls == k1 && e.iface == k2)
+                if (e.epoch == epoch && e.cls == k1 && e.iface == k2 && e.result != 0)
                 {
                     record_hit(kSlotImplementsInterface);
-                    return e.result != 0;
+                    return true;
                 }
 
                 const uint64_t c0 = __rdtsc();
                 const bool result = orig(self, other);
                 record_orig(kSlotImplementsInterface, __rdtsc() - c0);
 
-                AcquireSRWLockExclusive(&g_iface_lock);
-                IfaceEntry& slot = g_iface[idx];
-                slot.cls = k1;
-                slot.iface = k2;
-                slot.result = result ? 1u : 0u;
-                slot.epoch = epoch;
-                ReleaseSRWLockExclusive(&g_iface_lock);
+                // positive results only: "does not implement (yet)" must not stick
+                if (result)
+                {
+                    AcquireSRWLockExclusive(&g_iface_lock);
+                    IfaceEntry& slot = g_iface[idx];
+                    slot.cls = k1;
+                    slot.iface = k2;
+                    slot.result = 1u;
+                    slot.epoch = epoch;
+                    ReleaseSRWLockExclusive(&g_iface_lock);
+                }
                 return result;
             }
 

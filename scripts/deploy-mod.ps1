@@ -28,8 +28,18 @@ if (-not $SkipNative) {
     if (Test-Path $nativeDll) {
         $nativeDst = Join-Path $modsDst 'DBHNative\dlls'
         New-Item -ItemType Directory -Force -Path $nativeDst | Out-Null
-        Copy-Item $nativeDll (Join-Path $nativeDst 'main.dll') -Force
-        Write-Host "Deployed DBHNative          -> $(Join-Path $nativeDst 'main.dll')"
+        $nativeTarget = Join-Path $nativeDst 'main.dll'
+        try {
+            Copy-Item $nativeDll $nativeTarget -Force -ErrorAction Stop
+            Write-Host "Deployed DBHNative          -> $nativeTarget"
+            $pending = "$nativeTarget.pending"
+            if (Test-Path $pending) { Remove-Item $pending -Force }
+        }
+        catch {
+            # the game has main.dll loaded: keep the new build next to it and retry later
+            Copy-Item $nativeDll "$nativeTarget.pending" -Force
+            Write-Warning "DBHNative is loaded by the running game - new build saved as main.dll.pending. Close the game and re-run scripts\deploy-mod.ps1."
+        }
     }
     else {
         Write-Host 'DBHNative not built yet (run native\DBHNative\build.ps1 or pass -BuildNative); skipping.'

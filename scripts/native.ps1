@@ -1,13 +1,14 @@
 # Inspects or toggles the DBHNative native plugin without restarting the game.
 # Usage:
 #   powershell -File scripts\native.ps1                 # show native.ini + tail native.log
-#   powershell -File scripts\native.ps1 -Set observe_only=0 cache_functions=1
-#   powershell -File scripts\native.ps1 -Set cache_functions=0 cache_components=1
+#   powershell -File scripts\native.ps1 -Set "observe_only=0,cache_functions=1"
+#   powershell -File scripts\native.ps1 -Set "cache_functions=0,cache_components=1"
 #   powershell -File scripts\native.ps1 -Reset           # rewrite native.ini with defaults (observe mode)
 # The plugin re-reads native.ini every stats_interval_seconds (default 5 s); only
 # "enabled" and the first-run creation need a game restart.
 param(
-    [string[]]$Set = @(),
+    # key=value pairs, comma separated: -Set "observe_only=0,cache_functions=1"
+    [string]$Set = '',
     [switch]$Reset,
     [int]$Tail = 40
 )
@@ -37,7 +38,7 @@ if ($Reset) {
     Set-Content -Path $ini -Value $lines -Encoding ASCII
     "native.ini reset to observe defaults."
 }
-elseif ($Set.Count -gt 0) {
+elseif ($Set -ne '') {
     $cur = [ordered]@{}
     foreach ($k in $defaults.Keys) { $cur[$k] = $defaults[$k] }
     if (Test-Path $ini) {
@@ -49,12 +50,14 @@ elseif ($Set.Count -gt 0) {
             $cur[$t.Substring(0, $eq).Trim()] = $t.Substring($eq + 1).Trim()
         }
     }
-    foreach ($pair in $Set) {
-        $eq = $pair.IndexOf('=')
-        if ($eq -lt 1) { throw "bad -Set value '$pair' (expected key=value)" }
-        $k = $pair.Substring(0, $eq).Trim()
+    foreach ($pair in ($Set -split '[,;]')) {
+        $p = $pair.Trim()
+        if ($p -eq '') { continue }
+        $eq = $p.IndexOf('=')
+        if ($eq -lt 1) { throw "bad -Set value '$p' (expected key=value)" }
+        $k = $p.Substring(0, $eq).Trim()
         if (-not $cur.Contains($k)) { throw "unknown native.ini key '$k' (known: $($cur.Keys -join ', '))" }
-        $cur[$k] = $pair.Substring($eq + 1).Trim()
+        $cur[$k] = $p.Substring($eq + 1).Trim()
     }
     $lines = @('# DBHNative - edited by scripts\native.ps1; the plugin re-reads this file every stats_interval_seconds')
     foreach ($k in $cur.Keys) { $lines += ('{0}={1}' -f $k, $cur[$k]) }
