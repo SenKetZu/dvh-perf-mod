@@ -3,6 +3,39 @@
 Read this together with `docs/FINDINGS.md` (all measurements) and `AGENTS.md` (install/usage for
 the Lua mod). Everything below is verified against the live game unless marked "to verify".
 
+## STATUS (2026-12-28, end of session) — Phases A, B and C implemented
+
+- `native\DBHNative\` builds to `build\DBHNative.dll` (MSVC 14.51, /MD, ~60 KB, exports only
+  `start_mod` / `uninstall_mod`). UE4SS's release ships no C++ headers and its Unreal header
+  submodule (`UEPseudo`) is not public, so `src\ue4ss_abi.hpp` is a hand-written ABI stub for
+  `RC::CppUserModBase` verified against UE4SS v4.0.0 source + its vtable (192 bytes, 16 slots:
+  deleting dtor + 15 no-op virtuals). The plugin does its work on its own worker thread.
+- **RVAs in the table below were WRONG** (they came from the `llvm-pdbutil` record-offset column,
+  not the `addr = 0001:NNNN` field). Correct values = 0x1000 (`.text` VA) + that offset, verified
+  with `llvm-symbolizer --relative-address`:
+  `FindFunctionByName@UClass 0x028E3370`, `ImplementsInterface@UClass 0x028E6BE0`,
+  `GetComponentsByInterface@AActor 0x04349130`, `ForEachAttachedActors@AActor 0x04347DD0`,
+  `FindComponentByClass@AActor 0x04346020` (shared non-template helper, found in the publics),
+  `GetQuadTreeAtLocation 0x01878A40`, `TickComponent@USLLandscapeComponent 0x0187FB00`,
+  `ForEachComponent_Internal<UVehicleWheelBase> 0x01354700`, `UWorld::Tick 0x048573C0`,
+  `FMemory::Malloc 0x027438E0`. Use `scripts\resolve-rvas.ps1` to regenerate (`logs\target_rvas.json`)
+  and `scripts\gen-native-targets.ps1` to write `src\targets.hpp` (RVAs + 16-byte prologues).
+- Implemented: prologue verification before hooking; MinHook hooks on the 6 reflection targets +
+  `UWorld::Tick` (frame counter + world-change cache epoch); `observe_only=1` default = timing
+  only (calls/orig/hits/cycles per 5 s to `native.log`); opt-in caches for
+  `FindFunctionByName` (direct-mapped, epoch-based TTL 30 s), `ImplementsInterface` (same),
+  `GetComponentsByInterface` (per-frame, pooled `TArray` copy built with `FMemory::Malloc`).
+  Config `native.ini` re-read every 250 ms; worker waits for the `UnrealWindow` window (+5 s)
+  before hooking, so nothing is patched while the engine is still initialising.
+- Verify next (user must restart the game): `native.log` should show `hook ... ready` for the 7
+  hooked targets, `verified (not hooked)` for TickComponent / ForEachComponent_Internal / Malloc,
+  then 5 s stats lines. Then A/B `observe_only -> cache_functions -> cache_components` with
+  `logs\ab_gt.ps1` (only when the user is host with a client, same as the plan).
+- ABI notes confirmed from disassembly: MSVC x64 member functions, hidden struct-return pointer in
+  RDX (so `GetComponentsByInterface` is `rcx=this, rdx=retbuf, r8=UInterface*)`), `TArray` = {
+  data, num(int32), max(int32) }, `TFunctionRef` passed by pointer (`rdx`), `UWorld::Tick` =
+  `rcx=this, edx=TickType, xmm2=DeltaSeconds`.
+
 ## TL;DR / decision
 
 - Lua + CVar tuning is exhausted (see "What is already done" and "Bottleneck"). No Lua-toggleable

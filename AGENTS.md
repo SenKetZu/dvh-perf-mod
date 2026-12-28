@@ -61,10 +61,28 @@ lower bound 30→10 fps (removes slow-motion below 30 fps) and, if the user is t
 is linear in net tick rate). A client also throttles purely cosmetic distant actors to 4 Hz.
 Everything is logged to `DBHOptimizer.log` in the logs folder.
 
-## 5. Rules / safety
+## 5. Native plugin: DBHNative (optional, C++ UE4SS mod)
+`native\DBHNative` is a small C++ mod (MinHook) that UE4SS loads from `ue4ss\Mods\DBHNative\dlls\main.dll`.
+It needs no compiler on the player's PC: the built DLL is deployed by `scripts\deploy-mod.ps1`.
+
+- Config: `%LOCALAPPDATA%\DriveBeyondHorizons\Saved\DBHOptimizer\native.ini` (created on first
+  load with `observe_only=1`: timing-only hooks, no behaviour change).
+- Log: `%LOCALAPPDATA%\DriveBeyondHorizons\Saved\DBHOptimizer\native.log`.
+- Inspect / toggle without a restart: `powershell -File scripts\native.ps1`;
+  e.g. `powershell -File scripts\native.ps1 -Set observe_only=0 cache_functions=1`.
+- Expected log lines after a launch: `DBHNative 0.1.0 loaded`, `game window found`, `hook ... ready`
+  and every 5 s a `  <function> calls=.. orig=.. hits=.. total=.. ms` line.
+- If the game updates, the prologue check fails and logs `SKIP <fn> @+0x... prologue mismatch`
+  (no hook is created, the game keeps running untouched).
+- Rebuild (dev only): `powershell -File native\DBHNative\build.ps1`, then
+  `powershell -File scripts\deploy-mod.ps1`; restart the game (C++ mods load at launch).
+
+## 6. Rules / safety
 - Never call `pc.ConsoleCommand(...)` or `pc:CallFunction(...)` from UE4SS Lua on this game — it
   crashes the client. Use `engine.execConsole()` (already the only path the mod uses).
 - Do not modify `Engine.ini` / `GameUserSettings.ini` directly: the game rewrites them on exit.
   Use `dbh.preset` / `dbh.cmd` (runtime CVars) or edit `mods\DBHOptimizer\Scripts\presets.lua`.
+- Do not enable the native cache toggles (`observe_only=0` + `cache_*`) before the observe-only run
+  has been checked: they change what the engine sees.
 - Uninstall: `powershell -File scripts\uninstall-ue4ss.ps1` (removes `dwmapi.dll` + `ue4ss\`
   from the game folder).

@@ -1,4 +1,7 @@
-# Copies mods\DBHOptimizer and config\mods.txt into the installed UE4SS Mods folder.
+# Copies mods\DBHOptimizer, the native plugin (if built) and config\mods.txt into the
+# installed UE4SS Mods folder.
+# Usage: powershell -File scripts\deploy-mod.ps1 [-BuildNative] [-SkipNative]
+param([switch]$BuildNative, [switch]$SkipNative)
 . "$PSScriptRoot\common.ps1"
 
 $gameRoot = Get-GameRoot
@@ -16,6 +19,22 @@ Copy-Item $src $dst -Recurse -Force
 
 # mods.txt is the single source of truth from config\mods.txt
 Copy-Item (Join-Path $script:ConfigDir 'mods.txt') (Join-Path $modsDst 'mods.txt') -Force
+
+# native plugin (optional: only when it has been built)
+if (-not $SkipNative) {
+    $nativeBuild = Join-Path $script:RepoRoot 'native\DBHNative\build.ps1'
+    $nativeDll = Join-Path $script:RepoRoot 'native\DBHNative\build\DBHNative.dll'
+    if ($BuildNative) { & $nativeBuild }
+    if (Test-Path $nativeDll) {
+        $nativeDst = Join-Path $modsDst 'DBHNative\dlls'
+        New-Item -ItemType Directory -Force -Path $nativeDst | Out-Null
+        Copy-Item $nativeDll (Join-Path $nativeDst 'main.dll') -Force
+        Write-Host "Deployed DBHNative          -> $(Join-Path $nativeDst 'main.dll')"
+    }
+    else {
+        Write-Host 'DBHNative not built yet (run native\DBHNative\build.ps1 or pass -BuildNative); skipping.'
+    }
+}
 
 # the Lua mod writes its reports here (Lua cannot create directories)
 Initialize-LogsDir

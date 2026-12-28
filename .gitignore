@@ -11,3 +11,6 @@ captures/
 .codebase-memory/
 .venv/
 *.tmp
+
+# Native plugin build output
+native/DBHNative/build/
