@@ -1,38 +1,82 @@
-# dvh-perf-mod — DBHOptimizer for Drive Beyond Horizons
+# DBHOptimizer — performance mod & toolkit for Drive Beyond Horizons
 
-Performance mod/diagnostic toolkit for **Drive Beyond Horizons** (UE 5.2, AppID 2625420),
-built on **RE-UE4SS v4.0.0**.
+UE 5.2 (AppID 2625420), Windows x64, built on **RE-UE4SS v4.0.0** (Lua mod, no C++ build needed).
 
-## Layout
-- `mods/DBHOptimizer/` — UE4SS Lua mod (source; deployed to `<game>/DriveBeyondHorizons/Binaries/Win64/ue4ss/Mods/DBHOptimizer/`).
-  - `config.lua` — paths, thresholds, command-bridge, auto-apply preset list.
-  - `engine.lua` — world/PC helpers, CVar get/set (safe `KismetSystemLibrary` path), net-role probe.
-  - `perf.lua` — per-frame frame-time sampler (EngineTick), CSV + summary with p50/p95/p99/hitches.
-  - `audit.lua` — world/actor/tick/component audit + UObject histogram.
-  - `presets.lua` — CVar presets (pop-in, server, fps-144, shadow/view experiments, baseline).
-  - `main.lua` — `dbh.*` console commands, file command bridge, auto-apply on load.
-- `config/` — UE4SS-settings.ini (console + auto-reload enabled), mods.txt.
-- `scripts/` — install/deploy/uninstall, bridge helper, screenshot/window helpers, Lua syntax check, minidump analyzer.
-- `logs/` — runtime output (perf CSV/txt, audit, cvar dumps, config backups).
-- `docs/FINDINGS.md` — measured findings + what was applied.
+What it does on launch (automatic, once you're in the game):
+- **Streaming / pop-in:** makes the very conservative streaming settings responsive
+  (`r.Streaming.FramesForFullUpdate 60→1`, `PoolSize 800→4000 MB`, `MipBias 1→0`,
+  faster async / level-streaming budgets).
+- **FPS cap:** raises the 120 fps cap to 144 (`t.MaxFPS 144`).
+- **Client/server session tuning** (when a NetDriver / networked session is detected):
+  host listen-server tick clamp (`NetServerMaxTickRate=30`, `bClampListenServerTickRate=true`),
+  `net.UseAdaptiveNetUpdateFrequency=1`, `net.DormancyEnable=1`,
+  less aggressive GC (`gc.TimeBetweenPurgingPendingKillObjects 15→45`), and
+  client-side throttling of purely cosmetic distant actors to 4 Hz.
+- **Diagnostics:** `dbh.status`, `dbh.cvars`, `dbh.perf` (frame-time sampler with p50/p95/p99
+  and hitch counts → CSV + txt), `dbh.audit` (actors/ticks/components), `dbh.objects`.
 
-## Install / update
+The UE4SS debug window/console is **not** needed for the mod to work (it is off by default).
+Console commands can be driven without the game window via the file bridge (see below).
+
+## Requirements
+- Windows 10/11, PowerShell 5.1+.
+- Drive Beyond Horizons installed via Steam (auto-detected from Steam libraries; or set
+  `DBH_GAME_DIR` to the game folder, e.g. `D:\SteamLibrary\steamapps\common\Drive Beyond Horizons`).
+- Internet access on first install (downloads RE-UE4SS v4.0.0 from GitHub).
+
+## Install (one command)
 ```powershell
-powershell -File scripts\install-ue4ss.ps1     # UE4SS + config + mod -> game folder
-powershell -File scripts\deploy-mod.ps1         # only re-deploy the Lua mod (auto-reloads live)
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-ue4ss.ps1
 ```
+This downloads RE-UE4SS v4.0.0 into `vendor\ue4ss\`, copies `dwmapi.dll` + the `ue4ss\` folder
+into `<game>\DriveBeyondHorizons\Binaries\Win64\`, installs the tuned UE4SS settings and the
+`DBHOptimizer` mod, and creates the reports folder:
+`%LOCALAPPDATA%\DriveBeyondHorizons\Saved\DBHOptimizer\`.
 
-## Console commands (in-game `~` console, or file bridge)
-- `logs\console_cmd.txt` — write one command line, it is consumed and the output appended to
-  `logs\console_result.txt` (also runnable via `scripts\bridge.ps1 -Cmd "dbh.status"`).
-- `dbh.help`, `dbh.status`, `dbh.net`, `dbh.probe`, `dbh.cvars`
+Then launch the game normally. If the game was running during install, restart it once.
+
+Other scripts:
+- `scripts\deploy-mod.ps1` — only re-deploy the Lua mod (hot-reloads live via UE4SS).
+- `scripts\status.ps1` — install state + log tails.
+- `scripts\uninstall-ue4ss.ps1` — removes UE4SS from the game folder.
+
+## Driving the mod without the UE4SS window (file bridge)
+With the game running, write **one line** to:
+```
+%LOCALAPPDATA%\DriveBeyondHorizons\Saved\DBHOptimizer\console_cmd.txt
+```
+The mod executes it (any `dbh.*` command or any engine console command) and appends the output
+to `console_result.txt` in the same folder. From PowerShell:
+```powershell
+powershell -File scripts\bridge.ps1 -Cmd "dbh.status"
+powershell -File scripts\bridge.ps1 -Cmd "dbh.perf 30 baseline"
+powershell -File scripts\bridge.ps1 -Cmd "dbh.audit"
+```
+Set `DBHOPT_LOG_DIR` if you want logs elsewhere (both the mod and the scripts honor it).
+
+## Commands
+- `dbh.help`, `dbh.status`, `dbh.net`, `dbh.session [status|apply]`
+- `dbh.cvars`, `dbh.probe`
 - `dbh.apply [preset]`, `dbh.preset [name|list]`
 - `dbh.cmd <console command>`
 - `dbh.perf [secs] [label]` / `dbh.perf stop` / `dbh.perf status`
 - `dbh.audit`, `dbh.objects [topN]`, `dbh.eval <lua>`
 
+Presets: `popin-tuned`, `server-tuned`, `fps-144`, `shadows-med|low|off|csm`, `view-far`,
+`view-near`, `resolution`, `stream-smooth`, `baseline` (restores the game's measured defaults).
+
+## Layout
+- `mods/DBHOptimizer/` — UE4SS Lua mod source (deployed to `ue4ss\Mods\DBHOptimizer\`).
+- `config/` — `UE4SS-settings.ini` (debug window off, auto-reload on), `mods.txt`.
+- `scripts/` — install / deploy / uninstall / status / bridge / UE4SS downloader.
+- `docs/FINDINGS.md` — measurements, crash analysis and what was applied.
+- `AGENTS.md` — step-by-step install/usage guide for an AI assistant.
+
 ## Safety notes
 - **Never** call `pc.ConsoleCommand(...)` or `pc:CallFunction(...)` from UE4SS Lua on this game:
-  it crashed the client in `UE4SS.dll+0x2D3822` (non-UFunction accessed via the UFunction path).
-  Use `engine.execConsole()` (`KismetSystemLibrary.ExecuteConsoleCommand(nil, cmd, pc)`).
-- Do not throttle ticks / physics on replicated actors from a client (desync risk); cosmetic-only.
+  it crashes the client (`UE4SS.dll+0x2D3822`). Use `engine.execConsole()`
+  (`KismetSystemLibrary.ExecuteConsoleCommand(nil, cmd, pc)`).
+- Cosmetic tick throttling never touches replicated gameplay actors, and host-side net tuning
+  is only applied by a listen-server host.
+- `dbh.fps` (on-screen overlay) is a no-op in UE5 Shipping builds (`PrintString` is compiled
+  out); use `dbh.perf` for measurements.

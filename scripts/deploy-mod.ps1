@@ -18,8 +18,7 @@ Copy-Item $src $dst -Recurse -Force
 Copy-Item (Join-Path $script:ConfigDir 'mods.txt') (Join-Path $modsDst 'mods.txt') -Force
 
 # the Lua mod writes its reports here (Lua cannot create directories)
-New-Item -ItemType Directory -Force -Path $script:LogsDir | Out-Null
-New-Item -ItemType Directory -Force -Path (Join-Path $script:LogsDir 'traces') | Out-Null
+Initialize-LogsDir
 
 Write-Host "Deployed DBHOptimizer -> $dst"
 Write-Host "Reports folder           -> $($script:LogsDir)"

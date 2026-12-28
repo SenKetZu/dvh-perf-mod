@@ -29,8 +29,9 @@ Copy-Item (Join-Path $script:Ue4ssExtracted 'ue4ss') $ue4ssDst -Recurse -Force
 Copy-Item (Join-Path $script:ConfigDir 'UE4SS-settings.ini') (Join-Path $ue4ssDst 'UE4SS-settings.ini') -Force
 
 # 4. Mods list + DBHOptimizer
-if (-not $SkipModDeploy) { & "$PSScriptRoot\deploy-mod.ps1" }
+if (-not $SkipModDeploy) { & "$PSScriptRoot\deploy-mod.ps1" } else { Initialize-LogsDir }
 
 Write-Host ''
-Write-Host 'UE4SS installed.'
-Write-Host 'Next: launch the game. Expected: UE4SS log console window + ImGui debug GUI (Ctrl+O toggles).'
+Write-Host 'UE4SS + DBHOptimizer installed.'
+Write-Host ("Logs/reports folder: {0}" -f $script:LogsDir)
+Write-Host 'Next: launch the game (the UE4SS debug window is off by default; the mod still loads).'

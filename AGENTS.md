@@ -1,0 +1,66 @@
+# AGENTS.md — instructions for an AI agent installing this on a user's PC
+
+You are helping a player install and use **DBHOptimizer** for *Drive Beyond Horizons* (UE 5.2,
+Steam AppID 2625420) on Windows. You do NOT need to write code. Follow these steps in order.
+
+## 1. Install (one command, no compiler needed)
+From the repo root in PowerShell:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-ue4ss.ps1
+```
+
+What it does: downloads RE-UE4SS v4.0.0 (`vendor\ue4ss\`), copies `dwmapi.dll` and the `ue4ss\`
+folder into `<game>\DriveBeyondHorizons\Binaries\Win64\`, applies the tuned `UE4SS-settings.ini`
+(debug window OFF), deploys `mods\DBHOptimizer`, and creates the logs folder
+`%LOCALAPPDATA%\DriveBeyondHorizons\Saved\DBHOptimizer\`.
+
+Notes:
+- If the game is not auto-detected from Steam libraries, set `DBH_GAME_DIR` to the game folder
+  (the folder that contains `DriveBeyondHorizons.exe`) and re-run.
+- If the game was running during install, ask the user to restart it once (UE4SS loads on launch).
+- Antivirus (Defender) may quarantine `dwmapi.dll` (it is a DLL proxy used by UE4SS). If the
+  folder is missing after install, add an exclusion for `<game>\DriveBeyondHorizons\Binaries\Win64`
+  and re-run the installer. Do this only with the user's permission.
+- To update the mod later without touching UE4SS: `powershell -File scripts\deploy-mod.ps1`.
+
+## 2. Verify the install (game must be running and past the main menu for 30+ s)
+The mod does not need the UE4SS window. Check the boot log:
+```powershell
+Get-Content "$env:LOCALAPPDATA\DriveBeyondHorizons\Saved\DBHOptimizer\last_boot.txt"
+```
+Expected lines: `DBHOptimizer 0.1.0`, `UE4SS 4.0.0`, `Unreal version 5.2`, `EngineTickAvailable true`.
+If the file is missing, check `ue4ss\UE4SS.log` in `<game>\DriveBeyondHorizons\Binaries\Win64\`
+for load errors and confirm `ue4ss\Mods\mods.txt` contains `DBHOptimizer : 1`.
+
+## 3. Drive the mod via the file bridge (no debug window needed)
+While the game is running:
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\bridge.ps1 -Cmd "dbh.status"
+```
+This writes the command to `console_cmd.txt` in the logs folder and prints the output the mod
+appends to `console_result.txt`.
+
+Useful commands:
+- `dbh.status` — world, net role (host/client), perf state, session tuning state.
+- `dbh.session` — client/server tuning status; `dbh.session apply` forces re-apply.
+- `dbh.cvars` — read back the key CVars (streaming, net, t.MaxFPS).
+- `dbh.perf 30 label` — sample frame times for 30 s (writes CSV + txt report in the logs folder
+  and in `traces\`); `dbh.perf stop` ends early.
+- `dbh.audit` — actor/tick/component report.
+- `dbh.apply` — re-apply the tuned presets; `dbh.preset baseline` restores game defaults.
+
+## 4. What is applied automatically
+On launch, once a PlayerController exists, the mod applies `popin-tuned`, `server-tuned` and
+`fps-144` (streaming reactivity/pool, adaptive net update + dormancy, `t.MaxFPS 144`). Once a
+networked session is detected it applies GC interval 45 and, if the user is the host, sets the
+listen-server tick clamp on the live NetDriver. A client also throttles purely cosmetic distant
+actors to 4 Hz. Everything is logged to `DBHOptimizer.log` in the logs folder.
+
+## 5. Rules / safety
+- Never call `pc.ConsoleCommand(...)` or `pc:CallFunction(...)` from UE4SS Lua on this game — it
+  crashes the client. Use `engine.execConsole()` (already the only path the mod uses).
+- Do not modify `Engine.ini` / `GameUserSettings.ini` directly: the game rewrites them on exit.
+  Use `dbh.preset` / `dbh.cmd` (runtime CVars) or edit `mods\DBHOptimizer\Scripts\presets.lua`.
+- Uninstall: `powershell -File scripts\uninstall-ue4ss.ps1` (removes `dwmapi.dll` + `ue4ss\`
+  from the game folder).

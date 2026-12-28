@@ -1,13 +1,34 @@
 -- DBHOptimizer configuration.
--- Paths point into the modding workspace so results are easy to inspect from the repo.
+-- Log location is portable: %LOCALAPPDATA%\DriveBeyondHorizons\Saved\DBHOptimizer
+-- (the installer creates the folder; override with the DBHOPT_LOG_DIR env var).
 
 local M = {}
 
 M.VERSION = "0.1.0"
 
 -- Where boot reports, perf summaries and logs are written.
-M.LOG_DIR   = "F:/dvh-perf-mod/logs"
-M.TRACE_DIR = "F:/dvh-perf-mod/logs/traces"
+local function computeLogDir()
+    local override = os.getenv and os.getenv("DBHOPT_LOG_DIR")
+    if override and override ~= "" then
+        return (override:gsub("\\", "/"))
+    end
+    local base = os.getenv and os.getenv("LOCALAPPDATA")
+    if base and base ~= "" then
+        return (base:gsub("\\", "/")) .. "/DriveBeyondHorizons/Saved/DBHOptimizer"
+    end
+    -- Fallback: derive from UE4SS package.path (<...>/ue4ss/Mods/DBHOptimizer/Scripts/?.lua)
+    local paths = package and package.path or ""
+    for entry in paths:gmatch("[^;]+") do
+        local scriptsDir = entry:match("^(.*)/%?%.lua$")
+        if scriptsDir and scriptsDir:find("DBHOptimizer") then
+            return (scriptsDir:gsub("/Scripts$", "")) .. "/logs"
+        end
+    end
+    return "logs"
+end
+
+M.LOG_DIR   = computeLogDir()
+M.TRACE_DIR = M.LOG_DIR .. "/traces"
 
 M.DEFAULT_PERF_SECONDS = 20
 M.MAX_PERF_SECONDS     = 300

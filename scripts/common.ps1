@@ -10,7 +10,17 @@ $script:ConfigsZip     = Join-Path $script:VendorDir 'zCustomGameConfigs.zip'
 $script:Ue4ssExtracted = Join-Path $script:VendorDir 'extracted'
 $script:ConfigDir      = Join-Path $script:RepoRoot 'config'
 $script:ModsSourceDir  = Join-Path $script:RepoRoot 'mods'
-$script:LogsDir        = Join-Path $script:RepoRoot 'logs'
+
+function Get-LogsDir {
+    if ($env:DBHOPT_LOG_DIR -and $env:DBHOPT_LOG_DIR -ne '') { return $env:DBHOPT_LOG_DIR }
+    return (Join-Path $env:LOCALAPPDATA 'DriveBeyondHorizons\Saved\DBHOptimizer')
+}
+$script:LogsDir = Get-LogsDir
+
+function Initialize-LogsDir {
+    New-Item -ItemType Directory -Force -Path $script:LogsDir | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $script:LogsDir 'traces') | Out-Null
+}
 
 function Get-GameRoot {
     if ($env:DBH_GAME_DIR -and (Test-Path $env:DBH_GAME_DIR)) {

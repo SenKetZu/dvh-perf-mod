@@ -14,7 +14,6 @@ $modsDir  = Get-Ue4ssModsDir -GameRoot $gameRoot
 ""
 
 $logCandidates = @(
-    (Join-Path $binDir 'UE4SS.log'),
     (Join-Path $ue4ssDir 'UE4SS.log'),
     (Join-Path $script:LogsDir 'DBHOptimizer.log'),
     (Join-Path $script:LogsDir 'last_boot.txt')
