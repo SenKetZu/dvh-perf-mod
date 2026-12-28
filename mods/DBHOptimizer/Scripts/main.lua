@@ -424,11 +424,32 @@ local autoApplyHandle = nil
 local function startAutoApply()
     if #config.AUTO_APPLY_PRESETS == 0 then return end
 
+    local fpsTarget = nil
+    for _, n in ipairs(config.AUTO_APPLY_PRESETS) do
+        if n == "fps-144" then fpsTarget = 144 end
+    end
+
     local applied = false
     local attempts = 0
 
+    local function enforceFpsCap()
+        if not fpsTarget then return end
+        local cur = engine.getCVarFloat("t.MaxFPS")
+        if cur == nil or math.abs(cur - fpsTarget) > 0.5 then
+            local ok, err = engine.execConsole("t.MaxFPS " .. tostring(fpsTarget))
+            if ok then
+                log.info(string.format("auto-apply: restored t.MaxFPS %s -> %d (game resets it from GameUserSettings.FrameRateLimit)", tostring(cur), fpsTarget))
+            else
+                log.warn("auto-apply: t.MaxFPS restore failed: " .. tostring(err))
+            end
+        end
+    end
+
     local function poll()
-        if applied then return end
+        if applied then
+            enforceFpsCap()
+            return
+        end
         attempts = attempts + 1
         if engine.getPlayerController() == nil then
             if attempts > 900 then   -- ~15 min; stop polling in menus
@@ -438,7 +459,6 @@ local function startAutoApply()
             return
         end
         applied = true
-        if autoApplyHandle then pcall(CancelDelayedAction, autoApplyHandle) end
         local totalOk, totalFail = 0, 0
         for _, n in ipairs(config.AUTO_APPLY_PRESETS) do
             local ok, fail = applyPreset(n)

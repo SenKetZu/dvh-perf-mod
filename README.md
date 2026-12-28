@@ -7,11 +7,15 @@ What it does on launch (automatic, once you're in the game):
   (`r.Streaming.FramesForFullUpdate 60→1`, `PoolSize 800→4000 MB`, `MipBias 1→0`,
   faster async / level-streaming budgets).
 - **FPS cap:** raises the 120 fps cap to 144 (`t.MaxFPS 144`).
-- **Client/server session tuning** (when a NetDriver / networked session is detected):
-  host listen-server tick clamp (`NetServerMaxTickRate=30`, `bClampListenServerTickRate=true`),
+- **Client/server session tuning** (when a NetDriver / networked session is detected; role
+  host/client re-detected if it changes):
+  host replication rate `NetServerMaxTickRate`/`MaxNetTickRate` 60→30,
   `net.UseAdaptiveNetUpdateFrequency=1`, `net.DormancyEnable=1`,
-  less aggressive GC (`gc.TimeBetweenPurgingPendingKillObjects 15→45`), and
+  less aggressive GC (`gc.TimeBetweenPurgingPendingKillObjects 15→45`),
+  engine frame-rate smoothing lower bound 30→10 fps (removes the slow-motion below 30 fps
+  that made clients "move at the host's speed"), and
   client-side throttling of purely cosmetic distant actors to 4 Hz.
+  `t.MaxFPS` is re-enforced to 144 because the engine resets it to `GameUserSettings.FrameRateLimit` (120).
 - **Diagnostics:** `dbh.status`, `dbh.cvars`, `dbh.perf` (frame-time sampler with p50/p95/p99
   and hitch counts → CSV + txt), `dbh.audit` (actors/ticks/components), `dbh.objects`.
 

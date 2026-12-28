@@ -2,14 +2,32 @@
 --
 -- The client-server case is the worst-performing one (measured 20.6 fps / 48.6 ms on a
 -- client connected to a friend's host, vs 120 fps in menus). This module reacts when a
--- networked session is detected and applies host-side and client-side optimizations:
+-- networked session is detected and applies host-side and client-side optimizations.
+--
+-- Host-FPS investigation (2026-12-28, logged in docs/FINDINGS.md):
+--   * The game's NetDriver is /Script/SteamCoreSockets.SteamCoreSocketsNetDriver with
+--     NetServerMaxTickRate=60, MaxNetTickRate=60 and bClampListenServerTickRate=false.
+--     Replication therefore runs 60x/s over the live actor set: 800+ replicated actors,
+--     of which ~370 bAlwaysRelevant (fences, hay, cows...), 100+ at NetUpdateFrequency
+--     100 Hz (PCG landscape, cows, roads, weather, player...). Per net tick the server
+--     does a relevancy + dormancy + property-diff pass for every connection, so host
+--     CPU cost scales linearly with the number of clients -> each client costs host FPS.
+--   * Engine bSmoothFrameRate is on with SmoothedFrameRateRange LowerBound=30. Below
+--     30 fps the engine clamps DeltaSeconds to 1/30, i.e. the game runs in slow motion.
+--     When the host slows down, every client follows (server-authoritative sim/clock),
+--     which matches the reported "clients move at the host's speed".
 --
 --   Host (HasAuthority=true + NetDriver):
---     * clamp listen-server tick rate (NetServerMaxTickRate / bClampListenServerTickRate)
+--     * NetServerMaxTickRate / MaxNetTickRate -> 30 (halves replication work per second)
+--       NOTE: we intentionally do NOT enable bClampListenServerTickRate - with a 30 Hz
+--       net tick rate it caps the host's own frame rate at 30 fps.
 --     * net.UseAdaptiveNetUpdateFrequency 1 + net.DormancyEnable 1 (server CPU/bandwidth)
 --
 --   Both sides:
 --     * gc.TimeBetweenPurgingPendingKillObjects 45 (game ships 15 = very aggressive GC)
+--     * lower the engine frame-rate smoothing lower bound (30 -> 10) so a session running
+--       below 30 fps does not enter slow motion (slow motion on a listen server makes
+--       every client move in slow motion too).
 --
 --   Client:
 --     * throttle every-frame ticking on cosmetic-only decorative actors that are far
@@ -31,8 +49,10 @@ local S = {
     sessionSeen     = false,
     sessionApplied  = false,
     role            = "none",
+    driverKey       = "",
     netDriverName   = "",
     hostApplied     = false,
+    hostTickRate    = nil,
     throttleTimer   = 0,
     throttledTotal  = 0,
     cosmeticSet     = {},
@@ -47,7 +67,17 @@ end
 ----------------------------------------------------------------------------
 
 local function findNetDriver()
-    local candidates = { "NetDriver", "IpNetDriver", "DemoNetDriver" }
+    -- Preferred: the world's NetDriver property (works for subclass drivers such as
+    -- /Script/SteamCoreSockets.SteamCoreSocketsNetDriver, which the game uses).
+    local world = engine.getWorld()
+    if engine.isValid(world) then
+        local ok, nd = pcall(function() return world.NetDriver end)
+        if ok and engine.isValid(nd) then
+            local okc, cn = pcall(function() return nd:GetClass():GetFName():ToString() end)
+            return nd, (okc and cn or "NetDriver")
+        end
+    end
+    local candidates = { "NetDriver", "IpNetDriver", "DemoNetDriver", "SteamCoreSocketsNetDriver" }
     for _, shortName in ipairs(candidates) do
         local ok, obj = pcall(FindFirstOf, shortName)
         if ok and engine.isValid(obj) then
@@ -74,37 +104,41 @@ end
 
 local function tuneHost(netDriver, driverName)
     local before = {
-        NetServerMaxTickRate      = readProp(netDriver, "NetServerMaxTickRate"),
+        NetServerMaxTickRate       = readProp(netDriver, "NetServerMaxTickRate"),
+        MaxNetTickRate             = readProp(netDriver, "MaxNetTickRate"),
         bClampListenServerTickRate = readProp(netDriver, "bClampListenServerTickRate"),
-        MaxClientRate             = readProp(netDriver, "MaxClientRate"),
-        MaxInternetClientRate     = readProp(netDriver, "MaxInternetClientRate"),
+        MaxClientRate              = readProp(netDriver, "MaxClientRate"),
+        MaxInternetClientRate      = readProp(netDriver, "MaxInternetClientRate"),
     }
 
-    log.info(string.format("session host tune: %s before -> NetServerMaxTickRate=%s bClampListenServerTickRate=%s MaxClientRate=%s MaxInternetClientRate=%s",
-        tostring(driverName), tostring(before.NetServerMaxTickRate), tostring(before.bClampListenServerTickRate),
-        tostring(before.MaxClientRate), tostring(before.MaxInternetClientRate)))
+    log.info(string.format("session host tune: %s before -> NetServerMaxTickRate=%s MaxNetTickRate=%s bClampListenServerTickRate=%s MaxClientRate=%s MaxInternetClientRate=%s",
+        tostring(driverName), tostring(before.NetServerMaxTickRate), tostring(before.MaxNetTickRate),
+        tostring(before.bClampListenServerTickRate), tostring(before.MaxClientRate), tostring(before.MaxInternetClientRate)))
 
-    local tickRate = tonumber(before.NetServerMaxTickRate) or 0
-    if tickRate == 0 or tickRate > config.SESSION_HOST_TICK_RATE then
-        local ok, err = writeProp(netDriver, "NetServerMaxTickRate", config.SESSION_HOST_TICK_RATE)
-        if not ok then
-            log.warn("session host: NetServerMaxTickRate write failed: " .. tostring(err))
+    local function lowerIfNeeded(prop, target)
+        local cur = tonumber(readProp(netDriver, prop)) or 0
+        if cur == 0 or cur > target then
+            local ok, err = writeProp(netDriver, prop, target)
+            if not ok then
+                log.warn(string.format("session host: %s write failed: %s", prop, tostring(err)))
+            end
         end
     end
 
-    if before.bClampListenServerTickRate ~= true then
-        local ok, err = writeProp(netDriver, "bClampListenServerTickRate", true)
-        if not ok then
-            log.warn("session host: bClampListenServerTickRate write failed: " .. tostring(err))
-        end
-    end
+    lowerIfNeeded("NetServerMaxTickRate", config.SESSION_HOST_TICK_RATE)
+    lowerIfNeeded("MaxNetTickRate", config.SESSION_HOST_MAX_NET_TICK)
+
+    -- Deliberately NOT setting bClampListenServerTickRate=true: on a listen server that
+    -- clamps the host's own frame rate to NetServerMaxTickRate (30 fps cap).
 
     local after = {
-        NetServerMaxTickRate      = readProp(netDriver, "NetServerMaxTickRate"),
+        NetServerMaxTickRate       = readProp(netDriver, "NetServerMaxTickRate"),
+        MaxNetTickRate             = readProp(netDriver, "MaxNetTickRate"),
         bClampListenServerTickRate = readProp(netDriver, "bClampListenServerTickRate"),
     }
-    log.info(string.format("session host tune: after -> NetServerMaxTickRate=%s bClampListenServerTickRate=%s",
-        tostring(after.NetServerMaxTickRate), tostring(after.bClampListenServerTickRate)))
+    S.hostTickRate = tonumber(after.NetServerMaxTickRate)
+    log.info(string.format("session host tune: after -> NetServerMaxTickRate=%s MaxNetTickRate=%s bClampListenServerTickRate=%s",
+        tostring(after.NetServerMaxTickRate), tostring(after.MaxNetTickRate), tostring(after.bClampListenServerTickRate)))
 end
 
 ----------------------------------------------------------------------------
@@ -117,8 +151,8 @@ local function actorLocation(actor)
         local x, y, z = tonumber(loc.X), tonumber(loc.Y), tonumber(loc.Z)
         if x and y and z then return x, y, z end
     end
-    -- fallback: AActor:GetActorLocation() UFunction
-    local ok2, loc2 = pcall(function() return actor:GetActorLocation() end)
+    -- fallback: AActor:K2_GetActorLocation() UFunction (GetActorLocation is not callable)
+    local ok2, loc2 = pcall(function() return actor:K2_GetActorLocation() end)
     if ok2 and loc2 ~= nil then
         local x, y, z = tonumber(loc2.X), tonumber(loc2.Y), tonumber(loc2.Z)
         if x and y and z then return x, y, z end
@@ -178,16 +212,49 @@ end
 -- Session watcher
 ----------------------------------------------------------------------------
 
+local function tuneSmoothing()
+    local eng = engine.getEngine()
+    if not engine.isValid(eng) then return end
+    local okSf, sf = pcall(function() return eng.SmoothedFrameRateRange end)
+    if not okSf or sf == nil then return end
+    local okL, low = pcall(function() return sf.LowerBound.Value end)
+    local okU, up = pcall(function() return sf.UpperBound.Value end)
+    if not okL or not okU then return end
+    local lower = tonumber(low) or 0
+    local upper = tonumber(up) or 0
+
+    local wantLower = config.SESSION_SMOOTH_LOWER
+    local wantUpper = upper
+    if upper > 0 and upper < config.SESSION_SMOOTH_UPPER_MIN then
+        wantUpper = config.SESSION_SMOOTH_UPPER_MIN
+    end
+    if lower <= wantLower and wantUpper == upper then return end
+
+    local ok, err = pcall(function()
+        eng.SmoothedFrameRateRange = {
+            LowerBound = { Type = 1, Value = wantLower },
+            UpperBound = { Type = 1, Value = wantUpper },
+        }
+    end)
+    if not ok then
+        log.warn("session: frame smoothing write failed: " .. tostring(err))
+        return
+    end
+    local okL2, low2 = pcall(function() return eng.SmoothedFrameRateRange.LowerBound.Value end)
+    local okU2, up2 = pcall(function() return eng.SmoothedFrameRateRange.UpperBound.Value end)
+    log.info(string.format("session: frame smoothing range %s..%s -> %s..%s (slow-motion below lower bound removed)",
+        tostring(lower), tostring(upper), tostring(okL2 and low2 or "?"), tostring(okU2 and up2 or "?")))
+end
+
 local function applyBothSides()
     local gcOk, gcErr = engine.execConsole("gc.TimeBetweenPurgingPendingKillObjects " .. tostring(config.SESSION_GC_INTERVAL))
     if not gcOk then
         log.warn("session: gc interval set failed: " .. tostring(gcErr))
     end
+    tuneSmoothing()
 end
 
 local function poll()
-    if S.sessionApplied then return end
-
     local world = engine.getWorld()
     if not engine.isValid(world) then return end
 
@@ -196,25 +263,40 @@ local function poll()
     local okAuth, a = pcall(function() return world:HasAuthority() end)
     if okAuth and a ~= nil then authority = a == true end
 
-    if netDriver == nil and not authority then
-        return   -- still in menu/standalone; wait for a networked session
+    -- A networked session exists when a NetDriver is present (menus/standalone have none).
+    local inSession = netDriver ~= nil
+    local role = inSession and (authority and "host" or "client") or "none"
+    local driverKey = inSession and (tostring(driverName) .. ":" .. tostring(netDriver:GetAddress())) or ""
+
+    if role == S.role and driverKey == S.driverKey and S.sessionApplied then
+        return
+    end
+
+    local changed = (S.role ~= role)
+    S.role = role
+    S.driverKey = driverKey
+    S.netDriverName = driverName or ""
+
+    if not inSession then
+        S.sessionApplied = false
+        S.hostApplied = false
+        return
     end
 
     S.sessionSeen = true
-    S.role = authority and "host" or "client"
-    S.netDriverName = driverName or ""
-    log.info(string.format("session detected: role=%s world=%s netDriver=%s",
-        S.role, tostring(world:GetFullName()), tostring(driverName)))
+    log.info(string.format("session detected: role=%s world=%s netDriver=%s%s",
+        S.role, tostring(world:GetFullName()), tostring(driverName), changed and " (role changed)" or ""))
 
     applyBothSides()
 
+    S.hostApplied = false
     if authority then
         if netDriver then
             tuneHost(netDriver, driverName)
+            S.hostApplied = true
         else
             log.info("session host: no NetDriver object found yet (authority only)")
         end
-        S.hostApplied = true
     end
 
     S.sessionApplied = true
@@ -254,9 +336,10 @@ function M.statusLine()
     if not S.sessionApplied then
         return "waiting for session"
     end
-    return string.format("role=%s driver=%s gc=%s hostApplied=%s throttled=%d",
+    return string.format("role=%s driver=%s gc=%s hostApplied=%s tick=%s throttled=%d",
         S.role, (S.netDriverName ~= "" and S.netDriverName or "-"),
-        tostring(config.SESSION_GC_INTERVAL), tostring(S.hostApplied), S.throttledTotal)
+        tostring(config.SESSION_GC_INTERVAL), tostring(S.hostApplied),
+        tostring(S.hostTickRate or "-"), S.throttledTotal)
 end
 
 -- Manual re-application (dbh.session apply).

@@ -85,13 +85,75 @@ async/level-streaming work → late spawns and late materialisation.
 - Game ships `gc.TimeBetweenPurgingPendingKillObjects=15` (engine default 60) → aggressive GC,
   likely source of periodic hitches.
 - `session.lua` (new):
-  - Host: sets `NetServerMaxTickRate=30` (if 0/>30) and `bClampListenServerTickRate=true` on the
-    live NetDriver, logs before/after. `net.UseAdaptiveNetUpdateFrequency=1` already auto-applied.
-  - Both: `gc.TimeBetweenPurgingPendingKillObjects=45`.
+  - Host: lowers `NetServerMaxTickRate` and `MaxNetTickRate` to 30 on the live NetDriver
+    (60 -> 30), logs before/after. `net.UseAdaptiveNetUpdateFrequency=1` already auto-applied.
+    NOTE: it deliberately does NOT set `bClampListenServerTickRate=true` (see below).
+  - Both: `gc.TimeBetweenPurgingPendingKillObjects=45` and frame-rate smoothing lower bound
+    30 -> 10 (removes slow motion below 30 fps).
   - Client: throttles `PrimaryActorTick.TickInterval` to 0.25 s for cosmetic every-frame classes
     (BP_DoorLocker_C, BP_InflatablePoupee_C, BP_GTR_Rim_C, PaintBomb_C, BP_Door_Ben_C,
     LootV2_StickerMaster_C) farther than 60 m from the local pawn. Local/visual only.
   - Commands: `dbh.session [status|apply]`.
+
+## Host-FPS phenomenon investigation (2026-12-28 ~17:05)
+
+User report: "FPS depends a lot on the host; each client costs the host ~20 fps, and clients
+move at the host's speed."
+
+Measured live on the host (Ryzen 5 3600 / RTX 3060):
+- **Host with 0 clients**: **54.5 fps avg** (546 frames, p50 17 ms, p95 26 ms, p99 40 ms,
+  max 50 ms, 11 hitches >33 ms). Already below 60 fps with no clients in that area.
+- **NetDriver**: class `/Script/SteamCoreSockets.SteamCoreSocketsNetDriver` (Steam P2P sockets
+  plugin, not vanilla IpNetDriver). Live values: `NetServerMaxTickRate=60`, `MaxNetTickRate=60`,
+  `bClampListenServerTickRate=false`, `MaxClientRate=100000000`, `MaxInternetClientRate=100000000`.
+- **Replication load** (world streaming 663 -> 833 actors during the sample, 1202 PCG at peak):
+  - 833 actors with `bReplicates=true` (grows with streaming).
+  - **373 `bAlwaysRelevant=true`** (e.g. BP_Fence_Wire_C 78, BP_Fence_E_C 44, BP_Paille_B_C 26,
+    BP_Cow_C 12, BP_PoopCow_A/B 22, PRRoad 11, gas barrels, WorldSettings...) — replicated to
+    every connection regardless of distance. 37 of those run at ≥60 Hz (BP_Cow_C 12, PRRoad 11,
+    zombies 6, weather, slot machine...). One `SLLandscapePCG` sample:
+    `bReplicates=true, bAlwaysRelevant=false, NetUpdateFrequency=100, NetCullDistanceSquared=225000000
+    (=150 m), NetDormancy=1`.
+  - **SLLandscapePCG**: 444 -> 1202 actors, all `bReplicates=true`, `NetUpdateFrequency=100`.
+  - All replicated actors sampled were **DORM_Awake** (NetDormancy=1) -> `net.DormancyEnable` has
+    nothing to sleep in practice.
+  - Within 150 m of the host pawn: 40 replicated actors (4 at 100 Hz, 36 at ~1 Hz).
+- **Slow-motion coupling (`SmoothedFrameRateRange`)**: Engine `bSmoothFrameRate=true`,
+  `SmoothedFrameRateRange` = **LowerBound 30.0 .. UpperBound 120.0**. Below 30 fps UE clamps
+  `DeltaSeconds` to 1/30, i.e. the game enters **slow motion**. On a listen server the host runs
+  the server simulation, so when the host drops below 30 fps everything replicated
+  (vehicle/movement/clock) slows down -> **clients "move at the host's speed"**. A client below
+  30 fps also slow-motions itself (measured client was 20.6 fps < 30).
+- **t.MaxFPS regression**: the mod sets `t.MaxFPS 144` at start, but the engine resets it to
+  `GameUserSettings.FrameRateLimit=120` (observed 120 in the host). Fixed: the auto-apply loop now
+  re-checks `t.MaxFPS` every second and restores 144, logging `restored t.MaxFPS 120 -> 144`.
+
+Bugs found and fixed during this investigation:
+1. `session.lua` applied once and never re-evaluated the role (it had detected `client` at
+   17:02:36, then the user hosted; `role=client`, `hostApplied=false`, so host tuning never ran).
+   Now role + NetDriver are re-checked every poll and re-applied on host<->client change.
+2. NetDriver discovery now prefers `world.NetDriver` (finds the SteamCoreSocketsNetDriver
+   subclass); `FindFirstOf("NetDriver")` is kept as fallback.
+3. Earlier host tuning set `bClampListenServerTickRate=true`, which caps the listen server's own
+   frame rate to `NetServerMaxTickRate` (30 fps cap for the host). Removed: only
+   `NetServerMaxTickRate`/`MaxNetTickRate` are lowered to 30.
+4. `SmoothedFrameRateRange` is now lowered at runtime on session (30..120 -> 10..144, verified
+   writable from Lua and read back; game stays alive), so a session at 15–30 fps no longer
+   slow-motions.
+5. `session.lua` cosmetic-throttle location fallback used `GetActorLocation()` (not callable in
+   UE4SS Lua) -> now `K2_GetActorLocation()`.
+
+Why "each client costs host ~20 fps" is plausible: per net tick the server iterates every
+replicated actor for every connection (relevancy, dormancy, update-frequency due checks) and
+serialises due ones (373 always-relevant + ~100 Hz actors + 1200 PCG actors at 100 Hz when
+relevant). Cost scales with replicated-actor count x net tick rate x connections; halving
+60 -> 30 net ticks/s halves those replication passes per client. Measurement with 1 client
+connected is still needed to confirm the exact fps delta.
+
+Remaining lever (not applied by default, opt-in if still needed): host-side trim of
+always-relevant decorative replication (e.g. bAlwaysRelevant=false + NetUpdateFrequency=1 for
+fences/hay/PRRoad/gas barrels classes), since those are sent to every connection regardless of
+distance.
 
 ## Overlay attempt (failed, removed)
 - `KismetSystemLibrary.PrintString` is compiled out in UE5 Shipping → no on-screen text.
@@ -102,8 +164,12 @@ async/level-streaming work → late spawns and late materialisation.
   deleted; the Lua overlay is off by default. Measurement uses `dbh.perf` (CSV + p50/p95/p99).
 
 ## Next (needs an in-game session)
-1. Join/host and drive 60–90 s with `dbh.perf 60 in-session` → compare p99/hitches/1.6 s freeze.
-2. If the 1.6 s freeze persists, capture a trace (`-trace=cpu,gpu,frame,loadtime`) — needs a
+1. Host with 1 client: run `dbh.perf 30 host-1client` and compare against the 0-client
+   baseline (54.5 fps / 18.3 ms avg) — confirms the ~20 fps per-client claim.
+   Check `DBHOptimizer.log` for `session host tune: after -> NetServerMaxTickRate=30 ...`.
+2. Client connected: `dbh.perf 60 in-session` -> compare p99/hitches/1.6 s freeze and check
+   whether the slow-motion below 30 fps disappeared (`session: frame smoothing range ...`).
+3. If host still loses lots of fps per client after tick rate 30: opt-in host trim of
+   always-relevant decorative replication (fences / hay / PRRoad / barrels).
+4. If the 1.6 s freeze persists, capture a trace (`-trace=cpu,gpu,frame,loadtime`) — needs a
    restart with launch args.
-3. Host side: verify `dbh.session` log line "session host tune: after" shows tick rate 30 +
-   clamp true, and measure host CPU with a connected client.

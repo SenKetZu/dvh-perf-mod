@@ -52,10 +52,14 @@ Useful commands:
 
 ## 4. What is applied automatically
 On launch, once a PlayerController exists, the mod applies `popin-tuned`, `server-tuned` and
-`fps-144` (streaming reactivity/pool, adaptive net update + dormancy, `t.MaxFPS 144`). Once a
-networked session is detected it applies GC interval 45 and, if the user is the host, sets the
-listen-server tick clamp on the live NetDriver. A client also throttles purely cosmetic distant
-actors to 4 Hz. Everything is logged to `DBHOptimizer.log` in the logs folder.
+`fps-144` (streaming reactivity/pool, adaptive net update + dormancy, `t.MaxFPS 144`). The
+fps cap is re-enforced every second because the engine resets `t.MaxFPS` to
+`GameUserSettings.FrameRateLimit` (120). Once a networked session is detected (role host/client
+is re-checked on every poll) it applies GC interval 45, lowers the engine frame-rate smoothing
+lower bound 30→10 fps (removes slow-motion below 30 fps) and, if the user is the host, lowers
+`NetServerMaxTickRate`/`MaxNetTickRate` to 30 on the live NetDriver (replication cost per client
+is linear in net tick rate). A client also throttles purely cosmetic distant actors to 4 Hz.
+Everything is logged to `DBHOptimizer.log` in the logs folder.
 
 ## 5. Rules / safety
 - Never call `pc.ConsoleCommand(...)` or `pc:CallFunction(...)` from UE4SS Lua on this game — it

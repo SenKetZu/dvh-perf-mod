@@ -56,10 +56,22 @@ M.FPS_OVERLAY_UPDATE_MS  = 500
 M.FPS_OVERLAY_COLOR      = { R = 1.0, G = 0.9, B = 0.2, A = 1.0 }
 
 -- Client/server session tuning (applied automatically once a NetDriver exists or when the
--- world reports a networked session).
+-- world reports a networked session; role changes host<->client are re-detected).
 M.SESSION_POLL_MS        = 2000
 M.SESSION_GC_INTERVAL    = 45          -- gc.TimeBetweenPurgingPendingKillObjects (game default: 15)
-M.SESSION_HOST_TICK_RATE = 30          -- NetServerMaxTickRate cap on a listen server
+-- Host replication rate. The game's SteamCoreSocketsNetDriver runs NetServerMaxTickRate=60
+-- and MaxNetTickRate=60; replication is the main per-client CPU cost on a listen server
+-- (800+ replicated actors, ~370 bAlwaysRelevant, 100+ at NetUpdateFrequency 100 Hz).
+-- Halving the net tick rate halves the per-client replication passes. Do NOT set
+-- bClampListenServerTickRate (it caps the host frame rate to this value).
+M.SESSION_HOST_TICK_RATE     = 30      -- NetServerMaxTickRate
+M.SESSION_HOST_MAX_NET_TICK  = 30      -- MaxNetTickRate
+-- Engine frame-rate smoothing: the game ships SmoothedFrameRateRange 30..120 with
+-- bSmoothFrameRate=true. Below the lower bound UE clamps DeltaSeconds (1/30), i.e. the game
+-- enters slow motion - on a listen server that slow motion propagates to every client.
+-- Lowering the bound to 10 keeps the simulation real-time down to 10 fps (no slow-mo).
+M.SESSION_SMOOTH_LOWER       = 10
+M.SESSION_SMOOTH_UPPER_MIN   = 144
 
 -- Client-side cosmetic tick throttling: classes that tick every frame but only do local
 -- visual work (found by dbh.audit: 9+9+8+8+6+5 every-frame instances in the garage).
