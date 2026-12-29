@@ -111,6 +111,7 @@ namespace
         // last effective cache state, so the log tells the user when a toggle actually kicked in
         bool last_fns = false;
         bool last_comps = false;
+        bool last_attached = false;
         bool last_observe = false; // forces one "config change" line with the starting state
 
         for (;;)
@@ -126,12 +127,14 @@ namespace
 
             const bool eff_fns = !cfg.observe_only && cfg.cache_functions && cfg.enabled;
             const bool eff_comps = !cfg.observe_only && cfg.cache_components && cfg.enabled;
-            if (eff_fns != last_fns || eff_comps != last_comps || cfg.observe_only != last_observe)
+            const bool eff_attached = !cfg.observe_only && cfg.cache_attached && cfg.enabled;
+            if (eff_fns != last_fns || eff_comps != last_comps || eff_attached != last_attached || cfg.observe_only != last_observe)
             {
-                dbh::log_printf("config change: observe_only=%d -> cache_functions=%d cache_components=%d",
-                                cfg.observe_only ? 1 : 0, eff_fns ? 1 : 0, eff_comps ? 1 : 0);
+                dbh::log_printf("config change: observe_only=%d -> cache_functions=%d cache_components=%d cache_attached=%d",
+                                cfg.observe_only ? 1 : 0, eff_fns ? 1 : 0, eff_comps ? 1 : 0, eff_attached ? 1 : 0);
                 last_fns = eff_fns;
                 last_comps = eff_comps;
+                last_attached = eff_attached;
                 last_observe = cfg.observe_only;
             }
 
@@ -175,9 +178,9 @@ namespace
         dbh::log_set_enabled(cfg.log);
 
         dbh::log_printf("DBHNative %s loaded (logs: %ls)", kVersion, g_logs_dir.c_str());
-        dbh::log_printf("config: enabled=%d observe_only=%d cache_functions=%d cache_components=%d stats_interval_s=%d cache_ttl_s=%d",
+        dbh::log_printf("config: enabled=%d observe_only=%d cache_functions=%d cache_components=%d cache_attached=%d stats_interval_s=%d cache_ttl_s=%d",
                         cfg.enabled ? 1 : 0, cfg.observe_only ? 1 : 0, cfg.cache_functions ? 1 : 0, cfg.cache_components ? 1 : 0,
-                        cfg.stats_interval_seconds, cfg.cache_ttl_seconds);
+                        cfg.cache_attached ? 1 : 0, cfg.stats_interval_seconds, cfg.cache_ttl_seconds);
 
         if (!cfg.enabled)
         {

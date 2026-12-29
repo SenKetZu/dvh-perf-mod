@@ -10,9 +10,10 @@ namespace dbh
     struct NativeConfig
     {
         bool enabled = true;            // master switch (read once at startup)
-        bool observe_only = true;       // 1 = timing hooks only, no behaviour change
-        bool cache_functions = false;   // memoise UClass::FindFunctionByName + ImplementsInterface
-        bool cache_components = false;  // per-frame memoise AActor::GetComponentsByInterface
+        bool observe_only = true;       // 1 = count calls only, no caching
+        bool cache_functions = false;   // memoise UClass::FindFunctionByName (positive results only)
+        bool cache_components = false;  // per-frame memoise AActor::FindComponentByClass + GetComponentsByInterface
+        bool cache_attached = false;    // per-frame snapshot + replay for AActor::ForEachAttachedActors
         bool log = true;                // write native.log
         int stats_interval_seconds = 5; // how often the worker logs + reloads the config
         int cache_ttl_seconds = 30;     // stale-after for the function caches

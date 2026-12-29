@@ -1,11 +1,11 @@
 # Inspects or toggles the DBHNative native plugin without restarting the game.
 # Usage:
-#   powershell -File scripts\native.ps1                 # show native.ini + tail native.log
+#   powershell -File scripts\native.ps1                                        # show native.ini + tail native.log
 #   powershell -File scripts\native.ps1 -Set "observe_only=0,cache_functions=1"
-#   powershell -File scripts\native.ps1 -Set "cache_functions=0,cache_components=1"
-#   powershell -File scripts\native.ps1 -Reset           # rewrite native.ini with defaults (observe mode)
-# The plugin re-reads native.ini every stats_interval_seconds (default 5 s); only
-# "enabled" and the first-run creation need a game restart.
+#   powershell -File scripts\native.ps1 -Set "observe_only=0,cache_components=1,cache_attached=1"
+#   powershell -File scripts\native.ps1 -Reset                                  # rewrite native.ini (observe mode defaults)
+# The plugin re-reads native.ini every stats_interval_seconds (default 5 s);
+# only "enabled" and the first-run creation need a game restart.
 param(
     # key=value pairs, comma separated: -Set "observe_only=0,cache_functions=1"
     [string]$Set = '',
@@ -27,6 +27,7 @@ $defaults = [ordered]@{
     observe_only           = '1'
     cache_functions        = '0'
     cache_components       = '0'
+    cache_attached         = '0'
     log                    = '1'
     stats_interval_seconds = '5'
     cache_ttl_seconds      = '30'

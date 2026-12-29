@@ -49,19 +49,20 @@ namespace dbh
 
         const char* kDefaultIni =
             "; DBHNative (DBHOptimizer native plugin) - created automatically on first run.\r\n"
-            "; NOTE: these toggles only take effect after a game restart if this file did not\r\n"
-            ";       exist before, otherwise they are re-read every stats_interval_seconds.\r\n"
+            "; The file is re-read every stats_interval_seconds, so toggles apply without a restart.\r\n"
             ";\r\n"
             "; enabled         : master switch. 0 = plugin does nothing.\r\n"
-            "; observe_only    : 1 = install timing-only hooks (no behaviour change, safe).\r\n"
-            "; cache_functions : memoise UClass::FindFunctionByName + UClass::ImplementsInterface\r\n"
-            ";                   (only when observe_only=0).\r\n"
-            "; cache_components: per-frame memoise AActor::GetComponentsByInterface\r\n"
-            ";                   (only when observe_only=0; experimental).\r\n"
+            "; observe_only    : 1 = hooks only count calls (no caching at all). Keep this at 1 unless\r\n"
+            ";                   you are deliberately testing the caches.\r\n"
+            "; cache_functions : memoise UClass::FindFunctionByName (positive results only, validated).\r\n"
+            "; cache_components: per-frame memoise AActor::FindComponentByClass +\r\n"
+            ";                   AActor::GetComponentsByInterface.\r\n"
+            "; cache_attached  : per-frame snapshot + replay for AActor::ForEachAttachedActors.\r\n"
             "enabled=1\r\n"
             "observe_only=1\r\n"
             "cache_functions=0\r\n"
             "cache_components=0\r\n"
+            "cache_attached=0\r\n"
             "log=1\r\n"
             "stats_interval_seconds=5\r\n"
             "cache_ttl_seconds=30\r\n";
@@ -156,6 +157,7 @@ namespace dbh
             else if (key == "observe_only") cfg.observe_only = parse_bool(val, cfg.observe_only);
             else if (key == "cache_functions") cfg.cache_functions = parse_bool(val, cfg.cache_functions);
             else if (key == "cache_components") cfg.cache_components = parse_bool(val, cfg.cache_components);
+            else if (key == "cache_attached") cfg.cache_attached = parse_bool(val, cfg.cache_attached);
             else if (key == "log") cfg.log = parse_bool(val, cfg.log);
             else if (key == "stats_interval_seconds")
             {
