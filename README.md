@@ -13,9 +13,13 @@ What it does on launch (automatic, once you're in the game):
   `net.UseAdaptiveNetUpdateFrequency=1`, `net.DormancyEnable=1`,
   less aggressive GC (`gc.TimeBetweenPurgingPendingKillObjects 15→45`),
   engine frame-rate smoothing lower bound 30→10 fps (removes the slow-motion below 30 fps
-  that made clients "move at the host's speed"), and
-  client-side throttling of purely cosmetic distant actors to 4 Hz.
+  that made clients "move at the host's speed").
   `t.MaxFPS` is re-enforced to 144 because the engine resets it to `GameUserSettings.FrameRateLimit` (120).
+- **Optional** (`dbh.session throttle on`, off by default): client-side lowering of the tick
+  rate of distant purely-cosmetic actors to 4 Hz. Off by default since 2026-12-29: the old
+  version never restored the original `TickInterval`, so an actor throttled while far away
+  stayed at 4 Hz (this included the spray can `PaintBomb_C` and made spray painting almost
+  imperceptible). It now restores the original value when the actor is back within the radius.
 - **Diagnostics:** `dbh.status`, `dbh.cvars`, `dbh.perf` (frame-time sampler with p50/p95/p99
   and hitch counts → CSV + txt), `dbh.audit` (actors/ticks/components), `dbh.objects`.
 
@@ -59,7 +63,7 @@ powershell -File scripts\bridge.ps1 -Cmd "dbh.audit"
 Set `DBHOPT_LOG_DIR` if you want logs elsewhere (both the mod and the scripts honor it).
 
 ## Commands
-- `dbh.help`, `dbh.status`, `dbh.net`, `dbh.session [status|apply]`
+- `dbh.help`, `dbh.status`, `dbh.net`, `dbh.session [status|apply|throttle on|off|restore]`
 - `dbh.cvars`, `dbh.probe`
 - `dbh.apply [preset]`, `dbh.preset [name|list]`
 - `dbh.cmd <console command>`
@@ -112,7 +116,8 @@ sampler identified (`UClass::FindFunctionByName` / `ImplementsInterface`,
 - **Never** call `pc.ConsoleCommand(...)` or `pc:CallFunction(...)` from UE4SS Lua on this game:
   it crashes the client (`UE4SS.dll+0x2D3822`). Use `engine.execConsole()`
   (`KismetSystemLibrary.ExecuteConsoleCommand(nil, cmd, pc)`).
-- Cosmetic tick throttling never touches replicated gameplay actors, and host-side net tuning
-  is only applied by a listen-server host.
+- The cosmetic tick throttle is opt-in (`dbh.session throttle on`), never touches
+  `PaintBomb_C` (the spray can item) and restores the original `TickInterval` when an actor
+  comes back near the player; host-side net tuning is only applied by a listen-server host.
 - `dbh.fps` (on-screen overlay) is a no-op in UE5 Shipping builds (`PrintString` is compiled
   out); use `dbh.perf` for measurements.

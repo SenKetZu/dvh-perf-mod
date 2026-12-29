@@ -55,7 +55,11 @@ local S = {
     hostTickRate    = nil,
     throttleTimer   = 0,
     throttledTotal  = 0,
+    restoredTotal   = 0,
     cosmeticSet     = {},
+    -- [actor address] = { obj = actor, interval = original TickInterval }
+    -- Only actors the module changed are stored, so the original value can be put back.
+    throttled       = {},
 }
 
 for _, name in ipairs(config.COSMETIC_TICK_CLASSES or {}) do
@@ -73,8 +77,13 @@ local function findNetDriver()
     if engine.isValid(world) then
         local ok, nd = pcall(function() return world.NetDriver end)
         if ok and engine.isValid(nd) then
-            local okc, cn = pcall(function() return nd:GetClass():GetFName():ToString() end)
-            return nd, (okc and cn or "NetDriver")
+            -- GetAddress() is a plain pointer read; use it as a cheap null guard before
+            -- GetClass() (destroyed/null wrappers crash inside UE4SS's GetClass binding).
+            local addrOk, addr = pcall(function() return nd:GetAddress() end)
+            if addrOk and type(addr) == "number" and addr ~= 0 then
+                local okc, cn = pcall(function() return nd:GetClass():GetFName():ToString() end)
+                return nd, (okc and cn or "NetDriver")
+            end
         end
     end
     local candidates = { "NetDriver", "IpNetDriver", "DemoNetDriver", "SteamCoreSocketsNetDriver" }
@@ -160,7 +169,51 @@ local function actorLocation(actor)
     return nil
 end
 
+-- Stable key for S.throttled (a Lua table cannot key on the UObject wrapper: every
+-- FindAllOf returns a fresh wrapper). GetAddress() only reads the pointer, no deref.
+local function actorAddress(actor)
+    local ok, addr = pcall(function() return actor:GetAddress() end)
+    if ok and type(addr) == "number" and addr ~= 0 then return addr end
+    return nil
+end
+
+-- Puts back the TickInterval this module overwrote (no-op when it was not throttled).
+local function restoreActor(addr, actor)
+    local rec = S.throttled[addr]
+    if not rec then return false end
+    S.throttled[addr] = nil
+    local target = actor or rec.obj
+    if not engine.isValid(target) then return false end
+    local ok = pcall(function() target.PrimaryActorTick.TickInterval = rec.interval end)
+    if ok then S.restoredTotal = S.restoredTotal + 1 end
+    return ok
+end
+
+-- Restores every actor this module ever throttled (used when the feature is switched off).
+function M.restoreAll()
+    local n = 0
+    for addr, rec in pairs(S.throttled) do
+        if restoreActor(addr, rec.obj) then n = n + 1 end
+    end
+    return n
+end
+
+function M.setThrottle(enabled)
+    config.COSMETIC_TICK_ENABLED = enabled and true or false
+    if not config.COSMETIC_TICK_ENABLED then
+        local n = M.restoreAll()
+        return string.format("cosmetic throttle off (restored %d actors)", n)
+    end
+    return "cosmetic throttle on"
+end
+
+-- Throttles far cosmetic-only actors to 4 Hz. Reversible: actors that come back within
+-- the radius get their original TickInterval back, and anything still saved is restored
+-- when the feature is turned off. (The previous version only ever lowered the interval:
+-- an actor that had been throttled once stayed at 4 Hz for the rest of the session, which
+-- made spray cans / doors / rims update extremely slowly once the player got close.)
 local function throttleCosmeticTicks()
+    if not config.COSMETIC_TICK_ENABLED then return 0 end
     local pc = engine.getPlayerController()
     local pawn = nil
     if pc then
@@ -173,7 +226,7 @@ local function throttleCosmeticTicks()
 
     local r2 = config.COSMETIC_THROTTLE_RADIUS * config.COSMETIC_THROTTLE_RADIUS
     local interval = config.COSMETIC_THROTTLE_INTERVAL
-    local changed = 0
+    local changed, restored = 0, 0
 
     for className in pairs(S.cosmeticSet) do
         local ok, actors = pcall(FindAllOf, className)
@@ -181,29 +234,53 @@ local function throttleCosmeticTicks()
             for i = 1, #actors do
                 local actor = actors[i]
                 if engine.isValid(actor) then
+                    local addr = actorAddress(actor)
                     local ax, ay, az = actorLocation(actor)
-                    if ax then
+                    if ax and addr then
                         local dx, dy, dz = ax - px, ay - py, az - pz
-                        if (dx * dx + dy * dy + dz * dz) > r2 then
-                            local okTick, cur = pcall(function()
-                                local t = actor.PrimaryActorTick
-                                if t == nil then return nil end
-                                return t.TickInterval
-                            end)
-                            local curInterval = tonumber(cur) or 0
-                            if curInterval < interval then
-                                local okSet = pcall(function() actor.PrimaryActorTick.TickInterval = interval end)
-                                if okSet then changed = changed + 1 end
+                        local far = (dx * dx + dy * dy + dz * dz) > r2
+                        if far then
+                            if S.throttled[addr] == nil then
+                                local okTick, cur = pcall(function()
+                                    local t = actor.PrimaryActorTick
+                                    if t == nil then return nil end
+                                    return t.TickInterval
+                                end)
+                                local curInterval = tonumber(cur) or 0
+                                if curInterval < interval then
+                                    local okSet = pcall(function()
+                                        S.throttled[addr] = { obj = actor, interval = curInterval }
+                                        actor.PrimaryActorTick.TickInterval = interval
+                                    end)
+                                    if okSet then
+                                        changed = changed + 1
+                                    else
+                                        S.throttled[addr] = nil
+                                    end
+                                end
                             end
+                        elseif S.throttled[addr] ~= nil then
+                            if restoreActor(addr, actor) then restored = restored + 1 end
                         end
                     end
                 end
             end
         end
     end
+
+    -- forget actors that no longer exist (streamed out / destroyed)
+    for addr, rec in pairs(S.throttled) do
+        if not engine.isValid(rec.obj) then S.throttled[addr] = nil end
+    end
+
     if changed > 0 then
         S.throttledTotal = S.throttledTotal + changed
-        log.info(string.format("session client: throttled %d cosmetic actors to %.2fs (total %d)", changed, interval, S.throttledTotal))
+        log.info(string.format("session client: throttled %d cosmetic actors to %.2fs (active %d, total %d)",
+            changed, interval, changed, S.throttledTotal))
+    end
+    if restored > 0 then
+        log.info(string.format("session client: restored original tick on %d cosmetic actors (total restored %d)",
+            restored, S.restoredTotal))
     end
     return changed
 end
@@ -329,12 +406,14 @@ local function onTick()
     if not S.started then return end
     pcall(poll)
     -- client: re-run cosmetic throttling periodically (new actors stream in as you drive)
-    if S.sessionApplied and S.role == "client" then
+    if S.sessionApplied and S.role == "client" and config.COSMETIC_TICK_ENABLED then
         S.throttleTimer = S.throttleTimer + config.SESSION_POLL_MS
         if S.throttleTimer >= 10000 then
             S.throttleTimer = 0
             pcall(throttleCosmeticTicks)
         end
+    elseif not config.COSMETIC_TICK_ENABLED and next(S.throttled) ~= nil then
+        pcall(M.restoreAll)
     end
 end
 
@@ -357,10 +436,10 @@ function M.statusLine()
     if not S.sessionApplied then
         return "waiting for session"
     end
-    return string.format("role=%s driver=%s gc=%s hostApplied=%s tick=%s throttled=%d",
+    return string.format("role=%s driver=%s gc=%s hostApplied=%s tick=%s throttle=%s throttled=%d",
         S.role, (S.netDriverName ~= "" and S.netDriverName or "-"),
         tostring(config.SESSION_GC_INTERVAL), tostring(S.hostApplied),
-        tostring(S.hostTickRate or "-"), S.throttledTotal)
+        tostring(S.hostTickRate or "-"), (config.COSMETIC_TICK_ENABLED and "on" or "off"), S.throttledTotal)
 end
 
 -- Manual re-application (dbh.session apply).
@@ -368,7 +447,7 @@ function M.applyNow()
     S.sessionApplied = false
     S.hostApplied = false
     poll()
-    if S.role == "client" then pcall(throttleCosmeticTicks) end
+    if S.role == "client" and config.COSMETIC_TICK_ENABLED then pcall(throttleCosmeticTicks) end
     return M.statusLine()
 end
 

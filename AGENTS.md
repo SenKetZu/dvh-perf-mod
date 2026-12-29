@@ -58,7 +58,9 @@ fps cap is re-enforced every second because the engine resets `t.MaxFPS` to
 is re-checked on every poll) it applies GC interval 45, lowers the engine frame-rate smoothing
 lower bound 30→10 fps (removes slow-motion below 30 fps) and, if the user is the host, lowers
 `NetServerMaxTickRate`/`MaxNetTickRate` to 30 on the live NetDriver (replication cost per client
-is linear in net tick rate). A client also throttles purely cosmetic distant actors to 4 Hz.
+is linear in net tick rate). A client can optionally lower purely cosmetic distant actors to
+4 Hz (`dbh.session throttle on`; off by default, and it restores the original tick rate when
+the actor is near again).
 Everything is logged to `DBHOptimizer.log` in the logs folder.
 
 ## 5. Native plugin: DBHNative (optional, C++ UE4SS mod) — DISABLED BY DEFAULT

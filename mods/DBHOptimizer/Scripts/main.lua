@@ -114,7 +114,7 @@ command("dbh.help", function(FullCommand, Parameters, OutputDevice)
         "  dbh.objects [topN]       - full UObject class histogram -> logs/objects_*.txt",
         "  dbh.eval <lua>           - run a Lua snippet in the mod's environment",
         "  dbh.net                  - net role probes (client vs listen-server host)",
-        "  dbh.session [status|apply] - client/server session tuning state (host tick rate, GC, cosmetic ticks)",
+        "  dbh.session [status|apply|throttle on|off|restore] - client/server tuner (host tick rate, GC, cosmetic ticks)",
         "  dbh.deepstats            - counts: simulated bodies, PCG, lights, decals, instanced meshes",
         "  dbh.ticks off|on         - test only: disable/re-enable actor ticks (A/B attribution)",
         "  dbh.cvar <name>          - read one CVar value",
@@ -177,6 +177,17 @@ command("dbh.session", function(FullCommand, Parameters, OutputDevice)
     local arg = Parameters[1]
     if arg == "apply" then
         log.toConsole("session: " .. session.applyNow(), OutputDevice)
+    elseif arg == "throttle" then
+        local sub = Parameters[2]
+        if sub == "on" then
+            log.toConsole("session: " .. session.setThrottle(true), OutputDevice)
+        elseif sub == "off" then
+            log.toConsole("session: " .. session.setThrottle(false), OutputDevice)
+        else
+            log.toConsole("session: throttle " .. session.statusLine(), OutputDevice)
+        end
+    elseif arg == "restore" then
+        log.toConsole(string.format("session: restored %d throttled actors", session.restoreAll()), OutputDevice)
     else
         log.toConsole("session: " .. session.statusLine(), OutputDevice)
     end

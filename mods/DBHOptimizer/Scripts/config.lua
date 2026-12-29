@@ -73,13 +73,21 @@ M.SESSION_HOST_MAX_NET_TICK  = 30      -- MaxNetTickRate
 M.SESSION_SMOOTH_LOWER       = 10
 M.SESSION_SMOOTH_UPPER_MIN   = 144
 
--- Client-side cosmetic tick throttling: classes that tick every frame but only do local
--- visual work (found by dbh.audit: 9+9+8+8+6+5 every-frame instances in the garage).
+-- Client-side cosmetic tick throttling (OFF by default).
+-- It lowered PrimaryActorTick.TickInterval to 0.25 s (4 Hz) on distant instances of the
+-- classes below. Two problems made it worse than the (unmeasured, negligible) saving:
+--   * it was one-way: an actor throttled once while far away stayed at 4 Hz forever, so a
+--     spray can (PaintBomb_C) / door / rim updated ~15x slower once the player walked up to
+--     it - spray painting became almost imperceptible;
+--   * several of the classes are gameplay objects, not decoration.
+-- It now restores the original TickInterval when the actor comes back within the radius,
+-- and PaintBomb_C (the spray can item) is no longer in the list at all.
+-- Turn it on with `dbh.session throttle on` (or set this to true).
+M.COSMETIC_TICK_ENABLED = false
 M.COSMETIC_TICK_CLASSES = {
     "BP_DoorLocker_C",
     "BP_InflatablePoupee_C",
     "BP_GTR_Rim_C",
-    "PaintBomb_C",
     "BP_Door_Ben_C",
     "LootV2_StickerMaster_C",
 }
