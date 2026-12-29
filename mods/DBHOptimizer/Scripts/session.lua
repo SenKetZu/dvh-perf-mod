@@ -269,14 +269,19 @@ local function throttleCosmeticTicks()
     end
 
     -- forget actors that no longer exist (streamed out / destroyed)
+    local active = 0
     for addr, rec in pairs(S.throttled) do
-        if not engine.isValid(rec.obj) then S.throttled[addr] = nil end
+        if engine.isValid(rec.obj) then
+            active = active + 1
+        else
+            S.throttled[addr] = nil
+        end
     end
 
     if changed > 0 then
         S.throttledTotal = S.throttledTotal + changed
         log.info(string.format("session client: throttled %d cosmetic actors to %.2fs (active %d, total %d)",
-            changed, interval, changed, S.throttledTotal))
+            changed, interval, active, S.throttledTotal))
     end
     if restored > 0 then
         log.info(string.format("session client: restored original tick on %d cosmetic actors (total restored %d)",
