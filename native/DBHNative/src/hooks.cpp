@@ -84,6 +84,7 @@ namespace dbh
         constexpr uint32_t kActorListSlots = 64;   // actor -> attached actors           [per frame]
         constexpr uint32_t kCompListCap    = 16;
         constexpr uint32_t kActorListCap   = 24;
+        constexpr uint32_t kCallerSlots    = 64; // per-thread caller histogram size
 
         struct ThreadCache
         {
@@ -130,6 +131,16 @@ namespace dbh
 
             SlotCounters counters[kSlotCount]{};
             uint64_t sample_seq[kSlotCount]{};
+
+            // return-address histogram (1-in-256 sampled calls): names the caller
+            // of each hooked function, e.g. the Blueprint that polls FindComponentByClass
+            struct CallerEntry
+            {
+                uint64_t rva{};
+                uint32_t slot{};
+                uint32_t count{};
+            };
+            CallerEntry callers[kCallerSlots]{};
         };
 
         struct TargetState
@@ -157,6 +168,7 @@ namespace dbh
 
         double g_tsc_per_us = 3000.0;
         int g_installed = 0;
+        uintptr_t g_module_base = 0;
 
         using FnMalloc = void* (*)(size_t, uint32_t);
         FnMalloc g_fmalloc = nullptr;
@@ -232,6 +244,42 @@ namespace dbh
             }
         }
 
+        // Record the return address of a sampled call: names the direct caller
+        // (must be called with _ReturnAddress() taken inside the detour itself).
+        inline void record_caller(ThreadCache* cache, int slot, uint64_t rva)
+        {
+            uint32_t idx = static_cast<uint32_t>(mix64(rva ^ (static_cast<uint64_t>(slot) << 56))) & (kCallerSlots - 1);
+            for (uint32_t i = 0; i < kCallerSlots; ++i)
+            {
+                ThreadCache::CallerEntry& e = cache->callers[(idx + i) & (kCallerSlots - 1)];
+                if (e.count == 0)
+                {
+                    e.rva = rva;
+                    e.slot = static_cast<uint32_t>(slot);
+                    e.count = 1;
+                    return;
+                }
+                if (e.rva == rva && e.slot == static_cast<uint32_t>(slot))
+                {
+                    ++e.count;
+                    return;
+                }
+            }
+            // table full: drop (the window reset keeps it small in practice)
+        }
+
+        inline void note_caller(ThreadCache* cache, int slot, const void* ret)
+        {
+            if (g_module_base != 0 && ret)
+            {
+                const uint64_t rva = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(ret) - g_module_base);
+                if (rva < 0x08000000ULL)
+                {
+                    record_caller(cache, slot, rva);
+                }
+            }
+        }
+
         template <typename Fn>
         inline Fn orig_fn(int slot)
         {
@@ -292,6 +340,10 @@ namespace dbh
 
             uint64_t seq = 0;
             const bool sampled = should_sample(cache, kSlotFindFunctionByName, seq);
+            if (sampled)
+            {
+                note_caller(cache, kSlotFindFunctionByName, _ReturnAddress());
+            }
             const uint64_t t0 = sampled ? __rdtsc() : 0;
             void* const result = orig(self, name, include_super);
             note_orig(cache, kSlotFindFunctionByName, sampled ? (__rdtsc() - t0) : 0, sampled);
@@ -319,6 +371,10 @@ namespace dbh
             ThreadCache* cache = get_cache();
             uint64_t seq = 0;
             const bool sampled = cache && should_sample(cache, kSlotImplementsInterface, seq);
+            if (sampled)
+            {
+                note_caller(cache, kSlotImplementsInterface, _ReturnAddress());
+            }
             const uint64_t t0 = sampled ? __rdtsc() : 0;
             const bool result = orig(self, other);
             if (cache)
@@ -355,6 +411,10 @@ namespace dbh
 
             uint64_t seq = 0;
             const bool sampled = should_sample(cache, kSlotFindComponentByClass, seq);
+            if (sampled)
+            {
+                note_caller(cache, kSlotFindComponentByClass, _ReturnAddress());
+            }
             const uint64_t t0 = sampled ? __rdtsc() : 0;
             void* const result = orig(self, component_class);
             note_orig(cache, kSlotFindComponentByClass, sampled ? (__rdtsc() - t0) : 0, sampled);
@@ -431,6 +491,10 @@ namespace dbh
 
             uint64_t seq = 0;
             const bool sampled = should_sample(cache, kSlotGetComponentsByInterface, seq);
+            if (sampled)
+            {
+                note_caller(cache, kSlotGetComponentsByInterface, _ReturnAddress());
+            }
             const uint64_t t0 = sampled ? __rdtsc() : 0;
             void* const result = orig(self, out_array, iface_class);
             note_orig(cache, kSlotGetComponentsByInterface, sampled ? (__rdtsc() - t0) : 0, sampled);
@@ -526,6 +590,10 @@ namespace dbh
 
             // record while forwarding the callback to the real caller
             const bool sampled = ((cache->sample_seq[kSlotForEachAttachedActors]++ & 0xFF) == 0);
+            if (sampled)
+            {
+                note_caller(cache, kSlotForEachAttachedActors, _ReturnAddress());
+            }
             Recorder rec{};
             rec.user = ref;
             FunctionRef local{&RecordingInvoke, &rec};
@@ -671,6 +739,7 @@ namespace dbh
         }
 
         const size_t image_size = module_image_size(module_base);
+        g_module_base = reinterpret_cast<uintptr_t>(module_base);
         log_printf("module base 0x%p, SizeOfImage 0x%zX", module_base, image_size);
 
         int created = 0;
@@ -807,6 +876,75 @@ namespace dbh
                            static_cast<unsigned long long>(sum[i].calls), sum[i].calls / (seconds > 0.0 ? seconds : 1.0),
                            static_cast<unsigned long long>(sum[i].hits), hit_pct,
                            static_cast<unsigned long long>(sum[i].orig));
+            }
+        }
+
+        // caller histogram (1-in-256 sampled calls), aggregated across threads
+        struct CallerAgg
+        {
+            uint64_t rva;
+            uint32_t slot;
+            uint32_t count;
+        };
+        static constexpr uint32_t kAggCallers = 32;
+        CallerAgg agg[kSlotCount][kAggCallers]{};
+        uint32_t agg_n[kSlotCount]{};
+
+        AcquireSRWLockShared(&g_cache_lock);
+        for (ThreadCache* c = g_cache_list; c; c = c->next)
+        {
+            for (uint32_t i = 0; i < kCallerSlots; ++i)
+            {
+                ThreadCache::CallerEntry& e = c->callers[i];
+                if (e.count == 0)
+                {
+                    continue;
+                }
+                const uint32_t slot = e.slot < kSlotCount ? e.slot : 0;
+                // linear search / insert into the per-slot aggregate
+                bool merged = false;
+                for (uint32_t k = 0; k < agg_n[slot]; ++k)
+                {
+                    if (agg[slot][k].rva == e.rva)
+                    {
+                        agg[slot][k].count += e.count;
+                        merged = true;
+                        break;
+                    }
+                }
+                if (!merged && agg_n[slot] < kAggCallers)
+                {
+                    agg[slot][agg_n[slot]] = CallerAgg{e.rva, e.slot, e.count};
+                    ++agg_n[slot];
+                }
+                e = ThreadCache::CallerEntry{};
+            }
+        }
+        ReleaseSRWLockShared(&g_cache_lock);
+
+        for (int i = 0; i < kSlotCount; ++i)
+        {
+            if (agg_n[i] == 0)
+            {
+                continue;
+            }
+            // sort descending by count (insertion sort, <= 32 entries)
+            for (uint32_t a = 1; a < agg_n[i]; ++a)
+            {
+                CallerAgg v = agg[i][a];
+                uint32_t b = a;
+                while (b > 0 && agg[i][b - 1].count < v.count)
+                {
+                    agg[i][b] = agg[i][b - 1];
+                    --b;
+                }
+                agg[i][b] = v;
+            }
+            log_printf("  callers of %s (sampled calls):", kTargets[i].name);
+            const uint32_t show = agg_n[i] < 8 ? agg_n[i] : 8;
+            for (uint32_t k = 0; k < show; ++k)
+            {
+                log_printf("      +0x%08llX  x%u", static_cast<unsigned long long>(agg[i][k].rva), agg[i][k].count);
             }
         }
     }

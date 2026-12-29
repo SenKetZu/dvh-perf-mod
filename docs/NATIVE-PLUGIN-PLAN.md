@@ -44,6 +44,45 @@ to be installed (the DLL can only be replaced with the game closed).** `config\m
   +components → +attached, each with a `dbh.perf` sample, then back to observe).
 - Expected gain (from the earlier per-call timings, not yet A/B'd): `FindFunctionByName` ≈ 3 % of
   the game thread, actor lookups ≈ 1–2 %, attached-actors ≈ 1 %. ≈ +3–6 % fps in total.
+- **Measured A/B (2026-12-28 21:20, host, in world, interleaved off/on/off/on, 10 s each):**
+  caches OFF 28.8 fps (34.72 ms/frame), caches ON 28.9 fps (34.61 ms) → **delta −0.11 ms (+0.1 fps)**
+  — inside the ±3 ms run-to-run noise. The caches do what they claim in the counters
+  (`FindFunctionByName` 87–96 % hits, `ForEachAttachedActors` 24 %, `GetComponentsByInterface`
+  40–68 %, `FindComponentByClass` 0–50 % depending on area) but are not measurable in fps.
+  The 44 → 29 fps decline in that session was **streaming/area**, not the caches: audits 90 s apart
+  showed SLLandscapePCG 1095 → 67 → 176, AudioComponent 8304 → 1210, UObjects 398 k → 195 k.
+
+### Caller map (return-address sampler, 1-in-256 sampled calls, in `native.log`)
+
+Added to `hooks.cpp` in v0.3: each detour records `_ReturnAddress()` (as module RVA) for 1-in-256
+calls into a per-thread 64-entry table, aggregated per slot and logged every stats window
+(`callers of <fn> (sampled calls): +0x… xN`). Symbolize with
+`llvm-symbolizer --relative-address`. Sampled totals over the session (relative, not ms):
+
+| hooked fn | caller (RVA) | samples | share |
+|---|---|---|---|
+| `FindComponentByClass` | `UDBHCameraSequencerComponent::UpdateKeyProxies` 0x026715B0 | 41 | 41 % |
+| | `AActor::execGetComponentByClass` (BP VM node) 0x0435CCF2 | 23 | 23 % |
+| | `AItemSaverState::Tick` 0x0266CE19/0x0266CF08 | 18 | 18 % |
+| | `AItemSaverState::GetRealActorTransform` 0x02653618 | 9 | 9 % |
+| | rest (DBH components, small) | 9 | 9 % |
+| `ForEachAttachedActors` | `AActor::GetAttachedActors` 0x04348C33 | 3755 | ~100 % |
+| `GetComponentsByInterface` | `UActorSoundParameterInterface::GetImplementers` 0x044C2B80 | 2111 | ~99 % |
+| `ImplementsInterface` | `AActor::GetComponentsByInterface` (internal call) | 42297 | 90 % |
+| | `UActorSoundParameterInterface::GetImplementers` | 3158 | 7 % |
+| | `UObject::execObjectToInterface` (BP cast) | 573 | 1.2 % |
+| | `UObjectBaseUtility::GetInterfaceAddress` | 423 | 0.9 % |
+| | `UReplicatePhysicsGlobal::TickComponent` | 267 | 0.6 % |
+| `FindFunctionByName` | `UObject::FindFunctionChecked` 0x029BD4CD | 1795 | 88 % |
+| | self-recursion (UClass parent walk) 0x028E3592 | 27 | 1.3 % |
+| | `IReplicatePhysicsGlobalInterface::Execute_CheckIsAttached` | 16 | 0.8 % |
+| | `FTimerManager::Tick`, `FRepLayout::InitFromClass`, `UDBHNitroComponent::FindMountedVehicle`, delegate dispatch | ≤ 11 each | small |
+
+Interpretation: no single Blueprint loop dominates. `FindComponentByClass` is spread over four
+game C++ sites + the generic BP VM "Get Component By Class" node. The heaviest attributable
+slice is `UpdateKeyProxies` (~41 % of a 0.87 ms function ≈ 0.35 ms/frame ≈ 1.2 %), and the
+`GetAttachedActors` wrapper (~100 % of 0.58 ms ≈ 0.58 ms) and `GetImplementers` audio wrapper
+(~100 % of 0.34 ms ≈ 0.3 ms). Total ceiling if all three wrappers were free: ~1.2 ms → ~+4 % fps.
 
 - `native\DBHNative\` builds to `build\DBHNative.dll` (MSVC 14.51, /MD, ~60 KB, exports only
   `start_mod` / `uninstall_mod`). UE4SS's release ships no C++ headers and its Unreal header
