@@ -88,14 +88,17 @@ sampler identified (`UClass::FindFunctionByName` / `ImplementsInterface`,
 `ue4ss\Mods\DBHNative\dlls\main.dll` (built DLL, no compiler needed on the player's PC).
 
 - `native.ini` in the logs folder controls it: `enabled`, `observe_only` (default 1 =
-  measurement only), `cache_functions`, `cache_components` (opt-in memoisation, default off and
-  experimental), `log`, `stats_interval_seconds`, `cache_ttl_seconds`. The file is re-read every
-  `stats_interval_seconds`, so toggles apply without restarting the game. `enabled=0` installs no
-  hooks at all.
-- The caches only ever memoise **positive** results (a function that exists, a class that does
-  implement the interface). Caching "not found" is unsafe — blueprint classes fill their
-  function/interface tables while they load, and a cached miss silently breaks Blueprint code
-  (observed live 2026-12-28: in-game objects stopped spawning).
+  hooks only count calls, no caching), `cache_functions`, `cache_components`, `cache_attached`
+  (opt-in memoisation, default off and experimental), `log`, `stats_interval_seconds`,
+  `cache_ttl_seconds`. The file is re-read every `stats_interval_seconds`, so toggles apply
+  without restarting the game. `enabled=0` installs no hooks at all.
+- The caches only ever memoise **positive** results (a function that exists, components that
+  exist, a recorded actor list) and every hit is validated before it is returned: the cached
+  `UFunction`'s name must match the request, and a cached component's outer must still be the
+  actor. Actor-scoped caches live for **one frame** only (frame id bumped from `UWorld::Tick`).
+  Caching "not found" is unsafe — blueprint classes fill their function/interface tables while
+  they load, and a cached miss silently breaks Blueprint code (observed live 2026-12-28: in-game
+  objects stopped spawning).
 - `native.log` in the logs folder: one line per hook plus a 5 s stats line per function
   (`calls= orig= hits= total= ms avg= us`).
 - Before hooking, every target's 16-byte prologue is compared with the captured bytes

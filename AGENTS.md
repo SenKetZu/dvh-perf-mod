@@ -65,18 +65,21 @@ Everything is logged to `DBHOptimizer.log` in the logs folder.
 `native\DBHNative` is a small C++ mod (MinHook) that UE4SS loads from `ue4ss\Mods\DBHNative\dlls\main.dll`.
 It is **not installed by default**: `scripts\deploy-mod.ps1` removes `Mods\DBHNative` unless you pass
 `-IncludeNative`, and `config\mods.txt` ships `DBHNative : 0`. On 2026-12-28 it was parked after an
-incident (see `docs\NATIVE-PLUGIN-PLAN.md`, "INCIDENT"): do not re-enable it without the user asking.
+incident (see `docs\NATIVE-PLUGIN-PLAN.md`, "INCIDENT"); the v0.2 rewrite (positive-only, validated,
+per-frame caches) is what the repo now contains. Do not re-enable it without the user asking.
 If you do:
 
 - Config: `%LOCALAPPDATA%\DriveBeyondHorizons\Saved\DBHOptimizer\native.ini` (defaults to
-  `observe_only=1`: timing-only hooks, no behaviour change; `enabled=0` installs no hooks).
+  `observe_only=1`: hooks only count calls, no caching; `enabled=0` installs no hooks).
 - Log: `%LOCALAPPDATA%\DriveBeyondHorizons\Saved\DBHOptimizer\native.log`.
 - Inspect / toggle without a restart: `powershell -File scripts\native.ps1`;
   e.g. `powershell -File scripts\native.ps1 -Set "observe_only=0,cache_functions=1"`.
   **Leave `observe_only=1`.** The `cache_*` toggles are experimental: on 2026-12-28 enabling
   `cache_functions` in a live world made objects stop spawning (fuel dispenser missing) because
-  the first build cached "not found" / "does not implement" results; the code was fixed to cache
-  positive results only, but any cache test must be checked in-game.
+  the first build cached "not found" / "does not implement" results; v0.2 caches positive
+  results only and validates them, but every cache test must still be checked in-game.
+- A/B harness (game running, native.ini active): `powershell -File scripts\native-ab.ps1`
+  (observe → +cache_functions → +cache_components → +cache_attached, back to observe).
 - Expected log lines after a launch: `DBHNative 0.1.0 loaded`, `game window found`, `hook ... ready`
   and every 5 s a `  <function> calls=.. orig=.. hits=.. total=.. ms` line.
 - If the game updates, the prologue check fails and logs `SKIP <fn> @+0x... prologue mismatch`

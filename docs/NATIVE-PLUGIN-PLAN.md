@@ -3,14 +3,47 @@
 Read this together with `docs/FINDINGS.md` (all measurements) and `AGENTS.md` (install/usage for
 the Lua mod). Everything below is verified against the live game unless marked "to verify".
 
-## STATUS (2026-12-28, end of session) — Phases A, B and C implemented, then PARKED (disabled)
+## STATUS (2026-12-28, end of session) — v0.2 rewrite of the caching layer
 
-**Current state: DBHNative is disabled and not installed.** `config\mods.txt` has `DBHNative : 0`,
-`scripts\deploy-mod.ps1` removes `Mods\DBHNative` unless `-IncludeNative`, and `native.ini` has
-`enabled=0`. Only the Lua mod (DBHOptimizer) runs. The code + tools stay in the repo for later.
-Reason: after the cache incident below, the user asked to remove the native changes; the
-observe-only run also showed `GetQuadTreeAtLocation` is called 5–9 M times/s, so a per-call
-`rdtsc` wrapper there is itself a measurable cost.
+**Current state: DBHNative v0.2 is implemented, built and tested outside the game; it still has
+to be installed (the DLL can only be replaced with the game closed).** `config\mods.txt` ships
+`DBHNative : 0`; install with `scripts\deploy-mod.ps1 -IncludeNative` and set `DBHNative : 1`.
+`native.ini` defaults to `observe_only=1` (hooks only count calls).
+
+### v0.2 design (rules learned from the INCIDENT below)
+
+- **Positive results only.** A cached `UFunction*` / component / attached-actor list is only
+  stored when the original returned something. "Not found" is never cached (Blueprint classes
+  fill their tables while loading).
+- **Validated on every hit** (cheap, 1–2 loads):
+  - `FindFunctionByName`: the cached `UFunction`'s `NamePrivate` (UObject+0x18) must equal the
+    requested FName; plus `epoch` (bumped on world change + TTL) in the key.
+  - `FindComponentByClass` / `GetComponentsByInterface`: every cached component's
+    `OuterPrivate` (UObject+0x20) must still be the actor of the entry.
+- **Per-frame scope** for actor-scoped data (`FindComponentByClass`, `GetComponentsByInterface`,
+  `ForEachAttachedActors`): a frame id is bumped by a `UWorld::Tick` hook, so a hit is never
+  older than the current frame. When `UWorld::Tick` is not available (`frame == 0`) the
+  per-frame caches bypass themselves.
+- **Per-thread caches** (heap block fetched through `TlsAlloc`): no locks and no atomics on the
+  hit path; counters also live in the block and are summed by the worker thread for the 5 s
+  report. Direct-mapped tables: 1024 entries (FindFunctionByName), 512 (FindComponentByClass),
+  128 (component lists, cap 16 items), 64 (attached-actor lists, cap 24 items).
+- **`ForEachAttachedActors` is a snapshot + replay**: the first call in a frame runs the
+  original with a forwarding callback that records the actor pointers; later calls in the same
+  frame invoke the caller's `TFunctionRef` for the recorded pointers (same ABI: `{invoke,ctx}`,
+  `invoke(ctx, &actor)` returning true to stop). The list is recorded on the stack and only
+  published if the whole list fit (an incomplete list is never cached, and the replay copies
+  the list before invoking so a re-entrant call cannot corrupt the iteration).
+- **No per-call timing**: only 1 call in 256 is measured with `%rdtsc` and used to estimate
+  `avg` / `total` in the report. `USLLandscapeComponent::GetQuadTreeAtLocation` is **never
+  hooked** (5–9 M calls/s: the instrumentation itself cost ~0.2 core, and it is recursive so
+  its measured "total" was inflated by nesting). `ImplementsInterface` is counted but not
+  cached (`GetComponentsByInterface` cache already removes most of its calls).
+- Toggles (re-read every 250 ms, live): `cache_functions`, `cache_components`, `cache_attached`
+  (all require `observe_only=0`). A/B harness: `scripts\native-ab.ps1` (observe → +functions →
+  +components → +attached, each with a `dbh.perf` sample, then back to observe).
+- Expected gain (from the earlier per-call timings, not yet A/B'd): `FindFunctionByName` ≈ 3 % of
+  the game thread, actor lookups ≈ 1–2 %, attached-actors ≈ 1 %. ≈ +3–6 % fps in total.
 
 - `native\DBHNative\` builds to `build\DBHNative.dll` (MSVC 14.51, /MD, ~60 KB, exports only
   `start_mod` / `uninstall_mod`). UE4SS's release ships no C++ headers and its Unreal header
